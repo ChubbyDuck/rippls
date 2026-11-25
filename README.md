@@ -307,8 +307,10 @@ read.
 
 Use `Ctrl-C` to stop a run. The first `Ctrl-C` stops the running session and prints the
 command that resumes it, `claude --resume <session>`, for Claude on the Agent SDK. The
-ticket is not escalated: its Claim is released, so the next run takes it again. The run
-then ends, and prints the Run Log. A second `Ctrl-C` exits at once, and leaves the Claims
+ticket is not escalated: its Claim is released, so the next run takes it again. In place,
+the session may leave changes in your tree, and the next run takes no ticket until you
+commit or stash them (see [Workspace](#workspace)). The run then ends, and prints the Run
+Log. A second `Ctrl-C` exits at once, and leaves the Claims
 the Engine still holds as Stale Claims, which the next run replaces.
 
 On exit an Engine ends only the Claims it holds, and reports

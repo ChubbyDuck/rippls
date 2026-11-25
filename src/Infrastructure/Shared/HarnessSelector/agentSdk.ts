@@ -104,7 +104,7 @@ const sessionOf = (message: SDKMessage): string | undefined =>
  * Claude on the Agent SDK. Each run starts a session of the `claude` executable in
  * the Workspace and writes every message of it, one JSON line each, to the per-run
  * log file under its label, with what the CLI wrote to stderr. A live run also
- * prints each message in the terminal with the loop's stream renderer. A session
+ * prints each message in the terminal with the stream renderer of `claude-loop`. A session
  * that ends without a successful result fails with its identity, when it has one.
  * An interrupted run stops its session and prints the command that resumes it.
  */
@@ -157,6 +157,16 @@ export const agentSdkHarness = (
           },
         },
       });
+      // A Ctrl-C in the terminal reaches the `claude` process too, which can end
+      // before the interrupt reaches this run. As in `claude-loop`, a session that
+      // ends after a SIGINT is interrupted, not failed, so it escalates nothing.
+      let signalled = false;
+      const onSignal = () => {
+        signalled = true;
+      };
+      const failedUnlessSignalled = (error: HarnessRuntimeError) =>
+        Effect.suspend(() => (signalled ? Effect.interrupt : Effect.fail(error)));
+      process.on('SIGINT', onSignal);
       // The stream iterates the Query itself, not the messages it hands out, so that
       // ending the stream, an interrupt included, closes the Query and stops its
       // session before it waits for the next message.
@@ -170,11 +180,16 @@ export const agentSdkHarness = (
             renderer?.render(message);
           }).pipe(Effect.andThen(append(JSON.stringify(message))))
         ),
+        Effect.catchTag('HarnessRuntimeError', failedUnlessSignalled),
         Effect.onInterrupt(() => interrupted),
-        Effect.ensuring(Effect.suspend(() => (stderr.length === 0 ? Effect.void : append(stderr.join('')))))
+        Effect.ensuring(
+          Effect.sync(() => process.removeListener('SIGINT', onSignal)).pipe(
+            Effect.andThen(Effect.suspend(() => (stderr.length === 0 ? Effect.void : append(stderr.join('')))))
+          )
+        )
       );
       if (result?.subtype !== 'success' || result.is_error) {
-        return yield* failed();
+        return yield* failedUnlessSignalled(failed()).pipe(Effect.onInterrupt(() => interrupted));
       }
       return {
         completionSignal: completionSignalOf(result.result, options.completionSignal),

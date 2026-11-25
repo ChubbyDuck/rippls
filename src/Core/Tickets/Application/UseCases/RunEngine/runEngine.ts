@@ -89,8 +89,7 @@ const runTickets = Effect.fnUntraced(function* ({
   });
   // With Concurrency one, each Agent's session streams live in the terminal. Above
   // one, the sessions would interleave, so only their log files are written, and a
-  // line per Runner marks when each ticket starts and when it ends, an interrupt
-  // included.
+  // line per Runner marks when each ticket starts and when it ends.
   const live = concurrency === 1;
   yield* limitedTickets.pipe(
     Stream.mapEffect(
@@ -102,6 +101,7 @@ const runTickets = Effect.fnUntraced(function* ({
               yield* Console.log(`${ticket.label} is taken into the runner ${runner.id}`);
               yield* processTicket({ ticket, runnerId: runner.id, check, commit, live });
             }).pipe(
+              // The end line comes on every exit, an interrupt included.
               Effect.ensuring(Console.log(`${ticket.label} leaves the runner ${runner.id}`)),
               Effect.ensuring(clock.onDone)
             ),

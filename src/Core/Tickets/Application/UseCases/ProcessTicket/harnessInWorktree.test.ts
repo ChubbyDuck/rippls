@@ -16,7 +16,7 @@ test('every run on the wrapped harness carries the bound working directory', asy
         return { completionSignal: undefined };
       }),
   };
-  const harness = harnessInWorktree(inner, '/repo');
+  const harness = harnessInWorktree(inner, '/repo', false);
 
   await Effect.runPromise(harness.run('first', { label: 'a' }));
   await Effect.runPromise(harness.run('second', { label: 'b', cwd: '/other' }));
@@ -37,7 +37,7 @@ test('every run on the wrapped harness prints its session live exactly when the 
   };
 
   await Effect.runPromise(harnessInWorktree(inner, '/repo', true).run('first', { label: 'a' }));
-  await Effect.runPromise(harnessInWorktree(inner, '/repo').run('second', { label: 'b', live: true }));
+  await Effect.runPromise(harnessInWorktree(inner, '/repo', false).run('second', { label: 'b', live: true }));
 
   expect(calls.map((call) => call.live)).toEqual([true, false]);
 });

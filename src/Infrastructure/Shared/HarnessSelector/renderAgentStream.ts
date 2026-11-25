@@ -1,7 +1,8 @@
 // Human-friendly renderer for Claude Agent SDK messages (`SDKMessage`).
 // The SDK yields typed message objects rather than a text stream, and ships no renderer of its own,
 // so this module turns them into small, legible, colored blocks.
-// Ported as it is from the ticket loop (`claude-loop`), and untested there too. Claude on
+// Ported as it is from `claude-loop`, and untested there too, but for what lint asks: `str`
+// writes an object as JSON, and the offset and limit of a Read go through `str`. Claude on
 // the Agent SDK prints a session with it when the run is live.
 
 import type { SDKMessage, SDKResultMessage, SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
