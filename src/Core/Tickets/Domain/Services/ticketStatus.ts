@@ -12,6 +12,7 @@ export const ticketStatuses = [
   'done',
   'escalated',
   'claimed',
+  'unclassified',
   'not ready',
   'blocked',
   'eligible',
@@ -23,11 +24,29 @@ export const ticketStatuses = [
  */
 export type TicketStatus = (typeof ticketStatuses)[number];
 
+// For a classified Source, the Classification stands in for HITL and the
+// blockers: none that holds is unclassified, HITL is not ready, blocked is
+// blocked, and ready is eligible.
+const classifiedStatus = (ticket: Ticket, classifications: NonNullable<EligibilityFacts['classifications']>) => {
+  switch (classifications.get(ticket.id)) {
+    case undefined:
+      return 'unclassified';
+    case 'hitl':
+      return 'not ready';
+    case 'blocked':
+      return 'blocked';
+    case 'ready':
+      return 'eligible';
+  }
+};
+
 /**
  * The Ticket Status of a ticket its Source read, so never unreadable. When several
- * values apply, the first of done, escalated, claimed, not ready, blocked, and
- * eligible is the one. Not ready means HITL yes. A ticket is eligible exactly when
- * it is Eligible.
+ * values apply, the first of done, escalated, claimed, unclassified, not ready,
+ * blocked, and eligible is the one. Unclassified means a ticket of a classified
+ * Source with no Classification that holds. Not ready means HITL yes, or a
+ * Classification of HITL; blocked means not Unblocked, or a Classification of
+ * blocked. A ticket is eligible exactly when it is Eligible.
  */
 export const deriveTicketStatus = (
   ticket: Ticket,
@@ -41,6 +60,9 @@ export const deriveTicketStatus = (
   }
   if (!isUnclaimed(ticket, facts)) {
     return 'claimed';
+  }
+  if (facts.classifications !== undefined) {
+    return classifiedStatus(ticket, facts.classifications);
   }
   if (!isUnattended(ticket)) {
     return 'not ready';

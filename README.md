@@ -88,7 +88,8 @@ branch and merges nothing.
 The **Limit** caps Tickets taken from the stream, rather than successful completions.
 A run is a **Drain** by default: it ends as soon as the Engine is **Idle**, with no Ticket
 Processing in progress and no Eligible ticket, and then prints each ticket it held back
-with its Ticket Status and reason. A **Watch** (`--watch`) keeps polling while Idle and
+with its Ticket Status and reason, which for a classified Source is its Classification
+and the Classifier's reason. A **Watch** (`--watch`) keeps polling while Idle and
 takes a ticket as soon as it becomes Eligible; it ends only after an idle timeout that is
 set. A Strategy failure, a failed check, uncommitted work, or a failed done report
 escalates the Ticket and halts the run. A slash command that the session does not have
@@ -363,8 +364,9 @@ the ticket, the Ledger, and the done tickets; the ticket file does not hold it.
 | `done` | Its Source sees it as done, or the Ledger records it as done. |
 | `escalated` | The Ledger holds an Escalation for it (see [Escalation](#escalation)). |
 | `claimed` | The Ledger holds a Claim on it that is not stale. |
-| `not ready` | Its `hitl` is `yes`. |
-| `blocked` | One of its blockers is not done. |
+| `unclassified` | Its Source is classified, and the Ledger holds no Classification of it that holds. |
+| `not ready` | Its `hitl` is `yes`, or, for a classified Source, its Classification is HITL. |
+| `blocked` | One of its blockers is not done, or, for a classified Source, its Classification is blocked. |
 | `eligible` | The Engine may take it next (see [Which tickets are eligible?](#which-tickets-are-eligible)). |
 
 When several values apply to one ticket, the first in this table is shown. A ticket
@@ -381,7 +383,11 @@ failed Strategy, the reason names the step that failed, by its position in the
 Strategy, and how it failed: a Harness error, its time limit, or a verdict other than
 pass, followed by the Agent's own reason when its final message gives one. A blocked
 ticket shows which of its blockers are open and which cannot be resolved; any other
-ticket that is not done shows the blockers that cannot be resolved. After the
+ticket that is not done shows the blockers that cannot be resolved. For a classified
+Source, `rippls status` reads the Classifications from the Ledger and never calls the
+Classifier: a ticket that is not ready or blocked by its Classification shows the
+Classification and its reason, and an unclassified one waits for the next run to judge
+it. After the
 tickets, every unreadable file, folder, or Issue is listed with its reason, under its
 identity when Rippls can tell one and `-` otherwise. A folder is named by its path with
 a trailing `/`.

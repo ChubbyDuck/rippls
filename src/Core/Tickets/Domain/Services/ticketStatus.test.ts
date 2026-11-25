@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { Classification } from '~/Core/Tickets/Domain/Entities/Classification/entity';
 import { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import { formatTicketId, type TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 
@@ -10,6 +11,11 @@ const id = (value: number) => formatTicketId('folder', String(value));
 const none: ReadonlySet<TicketId> = new Set();
 const nothing = { done: none, claimed: none, stale: none, escalated: none };
 const one: ReadonlySet<TicketId> = new Set([id(1)]);
+// The facts of a classified Source, with the Classification of ticket 1, if any.
+const classified = (classification?: Classification) => ({
+  ...nothing,
+  classifications: new Map<TicketId, Classification>(classification === undefined ? [] : [[id(1), classification]]),
+});
 
 const ticket = (fields: Record<string, unknown> = {}) =>
   Ticket.create({
@@ -94,11 +100,35 @@ describe('deriveTicketStatus', () => {
       { ...nothing, done: one },
       { ...nothing, claimed: one },
       { ...nothing, escalated: one },
+      classified(),
+      classified('ready'),
+      classified('hitl'),
+      classified('blocked'),
+      { ...classified('ready'), claimed: one },
     ];
     for (const candidate of tickets) {
       for (const facts of factsList) {
         expect(deriveTicketStatus(candidate, facts) === 'eligible').toBe(isEligible(candidate, facts));
       }
     }
+  });
+
+  describe('for a classified Source', () => {
+    it('is unclassified for a ticket with no Classification that holds', () => {
+      expect(deriveTicketStatus(ticket(), classified())).toBe('unclassified');
+    });
+
+    it('is not ready for a Classification of HITL, and blocked for a Classification of blocked', () => {
+      expect(deriveTicketStatus(ticket(), classified('hitl'))).toBe('not ready');
+      expect(deriveTicketStatus(ticket(), classified('blocked'))).toBe('blocked');
+    });
+
+    it('is eligible for a Classification of ready, whatever HITL and the blockers say', () => {
+      expect(deriveTicketStatus(ticket({ hitl: 'yes', blockedBy: [id(9)] }), classified('ready'))).toBe('eligible');
+    });
+
+    it('shows claimed over unclassified', () => {
+      expect(deriveTicketStatus(ticket(), { ...classified(), claimed: one })).toBe('claimed');
+    });
   });
 });

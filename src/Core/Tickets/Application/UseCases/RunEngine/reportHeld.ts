@@ -9,11 +9,12 @@ const isHeld = ({ status }: StatusLine) => status !== 'done' && status !== 'elig
 
 /**
  * Prints, at the end of a Drain, every ticket the Engine held back, with its Ticket
- * Status and the reason, as `rippls status` prints it.
+ * Status and the reason, as `rippls status` prints it: for a classified Source,
+ * the Classification and its reason, as the Ledger holds them.
  */
-export const reportHeld = (project?: Project) =>
+export const reportHeld = (project: Project | undefined, classify: boolean) =>
   Effect.gen(function* () {
-    const held = (yield* ticketStatuses({ project })).filter(isHeld);
+    const held = (yield* ticketStatuses({ project, classify })).filter(isHeld);
     if (held.length === 0) {
       return yield* Console.log('No tickets are held back');
     }

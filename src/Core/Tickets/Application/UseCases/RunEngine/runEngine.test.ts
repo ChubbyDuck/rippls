@@ -3218,7 +3218,7 @@ test('runEngine in place prints the resume command of a failed session, and its 
       const repository = yield* inPlaceRepository({ '01-first.md': standardTemplate('01', 'First', 'None') });
       const layer = inPlaceLayer(repository, ledger, failingSession, oneStep, messages);
       const halt = yield* executeEngine({ limit: 1 }).pipe(Random.withSeed('test'), Effect.provide(layer), Effect.flip);
-      const status = yield* ticketStatuses({}).pipe(Effect.provide(layer));
+      const status = yield* ticketStatuses({}).pipe(Effect.provide(Layer.merge(layer, ClassifierUnavailable)));
       return { halt, status: formatStatusLines(status), root: repository.root };
     })
   );
@@ -3781,6 +3781,35 @@ test('runEngine with a classified Source runs only a ticket classified ready, an
     open: ['01-ticket.md', '02-ticket.md', '03-ticket.md', '04-ticket.md'],
     done: [],
   });
+});
+
+test('runEngine in a Drain of a classified Source that ends with held tickets prints each Classification and reason', async () => {
+  const messages: string[] = [];
+  const source = fakeSource([textTicket(1, 'needs a hitl decision'), textTicket(2, 'blocked by 9'), textTicket(3, 'ready work')]);
+  const classifier = fakeClassifier();
+  const layer = Layer.mergeAll(
+    source.layer,
+    HarnessSelectorNoop,
+    StrategySelectorNoop,
+    TestClock.layer(),
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+
+  await Effect.runPromise(runEngine({ project, classify: true }, makeLedgerMemory(), classifier.layer).pipe(Effect.provide(layer)));
+
+  expect(source.doneReported).toEqual([id(3)]);
+  // The polls judged every ticket, then the blocked one again once ticket 3 was
+  // done; the held list reads the Classifications from the Ledger and judges none.
+  expect(classifier.calls.map((call) => call.open)).toEqual([
+    ['01-ticket.md', '02-ticket.md', '03-ticket.md'],
+    ['02-ticket.md'],
+  ]);
+  expect(messages.slice(messages.indexOf('The Engine is Idle, so the Drain ends'))).toEqual([
+    'The Engine is Idle, so the Drain ends',
+    '2 tickets are held back:',
+    'folder:1  Random ticket  not ready  (Classification: HITL, 01-ticket.md is judged)',
+    'folder:2  Random ticket  blocked  (Classification: blocked, 02-ticket.md is judged)',
+  ]);
 });
 
 test('runEngine sends a ticket to the Classifier again only when its text, the done set of a blocked one, or the fingerprint changes', async () => {

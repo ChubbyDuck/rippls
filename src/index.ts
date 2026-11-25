@@ -149,8 +149,11 @@ const engine = Command.make(
 const status = Command.make('status', {}, () =>
   Effect.gen(function* () {
     const { source, project } = yield* engine;
-    const ticketSource = yield* ticketSourceFor(source);
-    return yield* showStatus({ project: Option.getOrUndefined(project) }).pipe(Effect.provide(ticketSource));
+    const config = yield* EngineConfig;
+    const located = yield* locatedSourceFor(source);
+    return yield* showStatus({ project: Option.getOrUndefined(project), classify: located.classify ?? false }).pipe(
+      Effect.provide(liveTicketSource(located, config.defaultKind))
+    );
   })
 ).pipe(Command.withDescription('Print every ticket in scope with its Ticket Status'));
 

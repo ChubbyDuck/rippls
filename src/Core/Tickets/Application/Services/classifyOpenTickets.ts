@@ -8,12 +8,10 @@ import type { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import type { Project } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Project';
 import type { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import { ClassifierError } from '~/Core/Tickets/Domain/Exceptions/ClassifierError';
-import { doneHashOf, textHashOf } from '~/Core/Tickets/Domain/Services/classificationHashes';
-import { isDone } from '~/Core/Tickets/Domain/Services/eligibility';
 import { Classifier, type ClassifierAnswer } from '~/Core/Tickets/Ports/Classifier';
 import { Ledger } from '~/Core/Tickets/Ports/Ledger';
-import { TicketSource } from '~/Core/Tickets/Ports/TicketSource';
 
+import { readClassifications } from './readClassifications';
 import type { TicketScope } from './ticketScope';
 
 // The Classifier's answer keyed by the name of each ticket sent, when it holds
@@ -37,22 +35,6 @@ const answerByName = (sent: readonly Ticket[], answer: readonly ClassifierAnswer
     : Effect.fail(new ClassifierError({ reason: `it gave no Classification for ${missing.join(', ')}` }));
 };
 
-// Every ticket of the Source with the tickets that are done, as their Source sees
-// them or as the Ledger records them. A scope not narrowed by Project holds them
-// already; a narrowed one is read whole, so a done ticket of another Project, such
-// as a blocker, is among the done ones.
-const wholeSource = ({ tickets, facts }: TicketScope, project?: Project) =>
-  Effect.gen(function* () {
-    if (project === undefined) {
-      return { tickets, done: facts.done };
-    }
-    const source = yield* TicketSource;
-    const ledger = yield* Ledger;
-    const every = yield* source.getManyBy({});
-    const doneInLedger = yield* ledger.done(every.map((ticket) => ticket.id));
-    return { tickets: every, done: new Set([...facts.done, ...doneInLedger]) };
-  });
-
 /**
  * The Classification of each open ticket in scope, for a classified Source. The
  * Classifications that still hold come from the Ledger; only the open tickets
@@ -66,22 +48,10 @@ export const classifyOpenTickets = (scope: TicketScope, project?: Project) =>
   Effect.gen(function* () {
     const classifier = yield* Classifier;
     const ledger = yield* Ledger;
-    const whole = yield* wholeSource(scope, project);
-    const open = scope.tickets.filter((ticket) => !isDone(ticket, whole.done));
-    const doneNames = whole.tickets.filter((ticket) => isDone(ticket, whole.done)).map((ticket) => ticket.name);
-    const doneHash = doneHashOf(doneNames);
-    const recorded = yield* ledger.classifications(open.map((ticket) => ticket.id));
-    const classifications = new Map<TicketId, Classification>();
-    const toJudge: { readonly ticket: Ticket; readonly textHash: string }[] = [];
-    for (const ticket of open) {
-      const textHash = textHashOf(ticket.text);
-      const record = recorded.get(ticket.id);
-      if (record?.holds({ textHash, doneHash, fingerprint: classifier.fingerprint }) === true) {
-        classifications.set(ticket.id, record.classification);
-      } else {
-        toJudge.push({ ticket, textHash });
-      }
-    }
+    const { holding, unjudged: toJudge, doneNames, doneHash, openInSource } = yield* readClassifications(scope, project);
+    const classifications = new Map<TicketId, Classification>(
+      [...holding].map(([ticket, record]) => [ticket, record.classification])
+    );
     const fromLedger = classifications.size;
     if (toJudge.length > 0) {
       const sent = toJudge.map(({ ticket }) => ticket);
@@ -111,9 +81,7 @@ export const classifyOpenTickets = (scope: TicketScope, project?: Project) =>
         { discard: true }
       );
     }
-    yield* ledger.pruneClassifications(
-      whole.tickets.filter((ticket) => !isDone(ticket, whole.done)).map((ticket) => ticket.id)
-    );
+    yield* ledger.pruneClassifications(openInSource);
     yield* Console.log(`Classifications: ${toJudge.length} judged, ${fromLedger} from the Ledger`);
     return classifications as ReadonlyMap<TicketId, Classification>;
   });

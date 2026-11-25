@@ -1,9 +1,10 @@
-import { Console, Effect, Layer, Option, Schema } from 'effect';
+import { Console, DateTime, Effect, Layer, Option, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 
 import { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
 import { RunnerId } from '~/Core/Shared/Domain/Properties/RunnerId';
 import { Claim } from '~/Core/Tickets/Domain/Entities/Claim/entity';
+import { type Classification, ClassificationRecord } from '~/Core/Tickets/Domain/Entities/Classification/entity';
 import { Escalation } from '~/Core/Tickets/Domain/Entities/Escalation/entity';
 import { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import { Project } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Project';
@@ -11,7 +12,10 @@ import { formatTicketId, type TicketId } from '~/Core/Tickets/Domain/Entities/Ti
 import { UnreadableTicket } from '~/Core/Tickets/Domain/Entities/UnreadableTicket/entity';
 import { TicketNotFound } from '~/Core/Tickets/Domain/Exceptions/TicketNotFound';
 import { matchesQuery, type TicketQuery } from '~/Core/Tickets/Domain/Queries/TicketQuery';
+import { doneHashOf, textHashOf } from '~/Core/Tickets/Domain/Services/classificationHashes';
+import { Classifier } from '~/Core/Tickets/Ports/Classifier';
 import { TicketSource } from '~/Core/Tickets/Ports/TicketSource';
+import { ClassifierUnavailable } from '~/Infrastructure/Tickets/Classifier/unavailable';
 import { makeLedgerMemory } from '~/Infrastructure/Tickets/Ledger/memory';
 
 import type { ShowStatusCommand } from './command';
@@ -68,14 +72,21 @@ const setup = (
     escalations = [],
     done = [],
     unreadable = [],
+    classifications = [],
+    classifier = ClassifierUnavailable,
   }: {
     readonly claims?: readonly Claim[];
     readonly escalations?: readonly Escalation[];
     readonly done?: readonly TicketId[];
     readonly unreadable?: readonly UnreadableTicket[];
+    readonly classifications?: readonly ClassificationRecord[];
+    readonly classifier?: Layer.Layer<Classifier>;
   } = {}
 ) => {
   const ledger = makeLedgerMemory();
+  for (const record of classifications) {
+    ledger.classifications.set(record.ticket, record);
+  }
   for (const ticket of done) {
     ledger.done.add(ticket);
   }
@@ -85,7 +96,7 @@ const setup = (
   for (const escalation of escalations) {
     ledger.escalated.set(escalation.ticket, escalation);
   }
-  return Layer.merge(fakeSource(tickets, unreadable), ledger.layer);
+  return Layer.mergeAll(fakeSource(tickets, unreadable), ledger.layer, classifier);
 };
 
 const statusesOf = (layer: ReturnType<typeof setup>, command: ShowStatusCommand = {}) =>
@@ -265,9 +276,10 @@ describe('ticketStatuses, unreadable tickets and blockers', () => {
     const done = ticket(1, { doneInSource: true });
     const open = ticket(2, { blockedBy: [id(1), id(9)] });
     const source = Effect.runSync(TicketSource.pipe(Effect.provide(fakeSource([done, open]))));
-    const layer = Layer.merge(
+    const layer = Layer.mergeAll(
       Layer.succeed(TicketSource, { ...source, getManyBy: () => Effect.succeed([open]) }),
-      makeLedgerMemory().layer
+      makeLedgerMemory().layer,
+      ClassifierUnavailable
     );
 
     const lines = await Effect.runPromise(ticketStatuses({}).pipe(Effect.provide(layer)));
@@ -418,5 +430,117 @@ describe('showStatus', () => {
 
   it('prints that no ticket is in scope', async () => {
     expect(await printed(setup([]))).toEqual(['No tickets are in scope']);
+  });
+});
+
+// A classified Source. The fake Classifier counts its calls; status must never
+// make one. A record holds against the ticket's text, the fingerprint, and, for a
+// blocked one, the names of the done tickets.
+const fingerprint = 'fake-classifier-1';
+
+const countingClassifier = () => {
+  const calls: number[] = [];
+  const layer = Layer.succeed(Classifier, {
+    fingerprint,
+    classify: (open) =>
+      Effect.sync(() => {
+        calls.push(open.length);
+        return open.map(({ name }) => ({ name, classification: 'ready' as const, reason: 'judged' }));
+      }),
+  });
+  return { layer, calls };
+};
+
+const textTicket = (value: number, text: string, fields: Record<string, unknown> = {}) =>
+  ticket(value, { name: `0${value}-ticket.md`, text, ...fields });
+
+const recordOf = (
+  of: Ticket,
+  classification: Classification,
+  reason: string,
+  { doneNames = [], text = of.text }: { readonly doneNames?: readonly string[]; readonly text?: string } = {}
+) =>
+  ClassificationRecord.make({
+    ticket: of.id,
+    classification,
+    reason,
+    textHash: textHashOf(text),
+    doneHash: classification === 'blocked' ? doneHashOf(doneNames) : undefined,
+    fingerprint,
+    classifiedAt: DateTime.makeUnsafe(0),
+  });
+
+describe('ticketStatuses for a classified Source', () => {
+  const done = textTicket(1, 'the done one', { doneInSource: true });
+  const hitl = textTicket(2, 'needs a decision');
+  const blocked = textTicket(3, 'waits for 09');
+  const fresh = textTicket(4, 'never classified');
+  const edited = textTicket(5, 'edited since');
+  // The rule-based reading would hold this one as not ready; ready stands in for it.
+  const ready = textTicket(6, 'ready work', { hitl: 'yes', blockedBy: [id(9)] });
+  const records = [
+    recordOf(hitl, 'hitl', 'it asks the user to choose a database'),
+    recordOf(blocked, 'blocked', '09 is not among the done tickets', { doneNames: ['01-ticket.md'] }),
+    recordOf(edited, 'ready', 'nothing holds it', { text: 'before the edit' }),
+    recordOf(ready, 'ready', 'nothing holds it'),
+  ];
+
+  it('shows not ready, blocked, and unclassified from the Classifications that hold, with their reasons', async () => {
+    const classifier = countingClassifier();
+    const layer = setup([done, hitl, blocked, fresh, edited, ready], {
+      classifications: records,
+      classifier: classifier.layer,
+    });
+
+    expect(await printed(layer, { classify: true })).toEqual([
+      'folder:1  Ticket 1  done',
+      'folder:2  Ticket 2  not ready  (Classification: HITL, it asks the user to choose a database)',
+      'folder:3  Ticket 3  blocked  (Classification: blocked, 09 is not among the done tickets)',
+      'folder:4  Ticket 4  unclassified  (Classification: none that holds)',
+      'folder:5  Ticket 5  unclassified  (Classification: none that holds)',
+      'folder:6  Ticket 6  eligible  (Blockers: unresolved folder:9)',
+    ]);
+  });
+
+  it('never calls the Classifier, and leaves the records in the Ledger as they are', async () => {
+    const classifier = countingClassifier();
+    const ledger = makeLedgerMemory();
+    for (const record of records) {
+      ledger.classifications.set(record.ticket, record);
+    }
+    const layer = Layer.mergeAll(fakeSource([done, hitl, blocked, fresh, edited, ready]), ledger.layer, classifier.layer);
+
+    await Effect.runPromise(ticketStatuses({ classify: true }).pipe(Effect.provide(layer)));
+
+    expect(classifier.calls).toEqual([]);
+    expect([...ledger.classifications.values()]).toEqual(records);
+  });
+
+  it('shows a blocked Classification as unclassified once the done tickets change', async () => {
+    const layer = setup([done, textTicket(7, 'the done one too', { doneInSource: true }), blocked], {
+      classifications: records,
+    });
+
+    expect(await statusesOf(layer, { classify: true })).toEqual([
+      [id(1), 'done'],
+      [id(7), 'done'],
+      [id(3), 'unclassified'],
+    ]);
+  });
+
+  it('shows a claimed ticket as claimed, before unclassified', async () => {
+    const layer = setup([fresh], { claims: [claimOf(id(4))] });
+
+    expect(await statusesOf(layer, { classify: true })).toEqual([[id(4), 'claimed']]);
+  });
+
+  it('keeps the rule-based reading, and ignores the records, for a Source that is not classified', async () => {
+    const layer = setup([hitl, blocked, ready], { classifications: records });
+
+    expect(await statusesOf(layer)).toEqual([
+      [id(2), 'eligible'],
+      [id(3), 'eligible'],
+      [id(6), 'not ready'],
+    ]);
   });
 });

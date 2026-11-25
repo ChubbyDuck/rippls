@@ -135,7 +135,7 @@ const runTickets = Effect.fnUntraced(function* ({
   );
   // Once its own Claims have ended, a Drain that ended Idle lists what it held back.
   if (yield* Ref.get(endedIdle)) {
-    yield* reportHeld(project);
+    yield* reportHeld(project, classify);
   }
 });
 

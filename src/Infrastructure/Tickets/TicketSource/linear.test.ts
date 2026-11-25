@@ -618,7 +618,7 @@ const statusesIn = (api: ReturnType<typeof fakeLinear>, ledger = makeLedgerMemor
       Effect.map((lines) =>
         lines.flatMap((line) => (line.status === 'unreadable' ? [] : [[line.ticket.id, line.status, line.blockers] as const]))
       ),
-      Effect.provide(Layer.merge(withRepo(api), ledger.layer))
+      Effect.provide(Layer.mergeAll(withRepo(api), ClassifierUnavailable, ledger.layer))
     )
   );
 
@@ -631,7 +631,7 @@ const printedIn = async (api: ReturnType<typeof fakeLinear>) => {
   });
   await Effect.runPromise(
     showStatus({}).pipe(
-      Effect.provide(Layer.merge(withRepo(api), makeLedgerMemory().layer)),
+      Effect.provide(Layer.mergeAll(withRepo(api), ClassifierUnavailable, makeLedgerMemory().layer)),
       Effect.provideService(Console.Console, capturing)
     )
   );
