@@ -2,18 +2,14 @@ import { delimiter } from 'node:path';
 import { type Options, query, type SDKMessage, type SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
 import { Console, Effect, type FileSystem, Option, type Path, Stream } from 'effect';
 
-import type { AgentEffort } from '~/Core/Shared/Domain/EngineConfig';
+import type { AgentEffort, ConfiguredHarness } from '~/Core/Shared/Domain/EngineConfig';
 import { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRuntimeError';
 import type { Harness, ModelDemand, ModelTier } from '~/Core/Shared/Ports/Harness';
 
 import { harnessLogOf, ignoreHarnessLogs } from './harnessLogs';
 
 /** What config sets on the Claude Harness on the Agent SDK. */
-export interface AgentSdkSettings {
-  readonly model?: string;
-  readonly effort?: AgentEffort;
-  readonly executable?: string;
-}
+export type AgentSdkSettings = Pick<ConfiguredHarness, 'model' | 'effort' | 'executable'>;
 
 // A tier names a model by its alias, so Rippls names no model version that goes stale.
 const aliases: Record<ModelTier, string> = { low: 'haiku', mid: 'sonnet', high: 'opus' };

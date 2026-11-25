@@ -2780,6 +2780,26 @@ test('runEngine escalates with no merge when the Harness fails on the commit pro
   expect(ledger.done.size).toBe(0);
 });
 
+test('runEngine keeps no session in the Escalation of a Ticket Worktree, which holds its path instead', async () => {
+  const failingCommit = Layer.succeed(HarnessSelector, {
+    select: Effect.succeed({
+      name: 'Claude',
+      model: 'default',
+      run: (_prompt, options) =>
+        options.label.endsWith('-commit')
+          ? Effect.fail(new HarnessRuntimeError({ session: 'session-1' }))
+          : Effect.succeed({ completionSignal: undefined }),
+    } satisfies Harness),
+  });
+
+  const { ledger } = await runWith(checkingWorktrees([], [], [false]), failingCommit);
+
+  expect(ledger.escalated.get(id(1))).toEqual(
+    Escalation.make({ ticket: id(1), reason: 'commit failure', attempts: 1, worktree: worktreeOf(id(1)) })
+  );
+  expect(ledger.escalated.get(id(1))?.session).toBeUndefined();
+});
+
 test('runEngine escalates with no merge when it cannot read whether the Ticket Worktree is clean', async () => {
   const merged: string[] = [];
   const unreadable = Layer.succeed(WorktreeManager, {
@@ -3024,6 +3044,39 @@ test('runEngine in place prints the resume command of a failed session, and its 
   expect(result.status).toEqual([
     'folder:1  First  escalated  (Escalation: strategy failure: step 1, Harness error, 1 attempt, in place, session session-7)',
   ]);
+});
+
+test('runEngine in place prints the resume command of a session that fails on the commit prompt, and its Escalation holds the session', async () => {
+  const ledger = makeLedgerMemory();
+  const messages: string[] = [];
+  // The Agent leaves its work uncommitted, and its session fails on the commit prompt.
+  const failingCommit: Harness = {
+    name: 'Claude',
+    model: 'default',
+    run: (_prompt, options) =>
+      options.label.endsWith('-commit')
+        ? Effect.fail(new HarnessRuntimeError({ session: 'session-commit' }))
+        : FileSystem.FileSystem.pipe(
+            Effect.flatMap((fs) => fs.writeFileString(`${options.cwd!}/work.txt`, 'the work\n')),
+            Effect.as({ completionSignal: undefined }),
+            Effect.provide(NodeServices.layer),
+            Effect.orDie
+          ),
+  };
+  const result = await runInPlace(
+    Effect.gen(function* () {
+      const repository = yield* inPlaceRepository({ '01-first.md': standardTemplate('01', 'First', 'None') });
+      const layer = inPlaceLayer(repository, ledger, failingCommit, StrategySelectorNoop, messages);
+      const halt = yield* executeEngine({ limit: 1 }).pipe(Random.withSeed('test'), Effect.provide(layer), Effect.flip);
+      return { halt, root: repository.root };
+    })
+  );
+
+  expect(result.halt).toEqual(new EngineHalted({ ticketId: id(1), reason: 'commit failure' }));
+  expect(messages).toContain(`Inspect or resume its session in ${result.root} with: claude --resume session-commit`);
+  expect(ledger.escalated.get(id(1))).toEqual(
+    Escalation.make({ ticket: id(1), reason: 'commit failure', attempts: 1, session: 'session-commit' })
+  );
 });
 
 test('runEngine in place scopes the run to a Project and runs the check command of that Project, on the current branch', async () => {

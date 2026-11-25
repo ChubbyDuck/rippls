@@ -360,9 +360,9 @@ A claimed ticket also shows the holder of its Claim: the Engine, the Runner (or 
 Runner yet`), the process ID, and the host. A ticket whose only Claim is stale shows
 the holder of that Claim the same way, marked `Stale Claim`, so you can tell a running
 Claim from one whose process has ended. An escalated ticket shows the reason of its
-Escalation, the attempt count, the path of its retained Ticket Worktree, or `in
-place` for a ticket of the in-place Workspace, and the session of the Agent that
-failed, when the Escalation holds one. For a
+Escalation, the attempt count, and the path of its retained Ticket Worktree, or `in
+place` for a ticket of the in-place Workspace, with the session of the Agent that
+failed when the Escalation holds one. For a
 failed Strategy, the reason names the step that failed, by its position in the
 Strategy, and how it failed: a Harness error, its time limit, or a verdict other than
 pass. A blocked
@@ -513,12 +513,13 @@ When a Strategy fails, the check command still fails after its fix attempts, the
 Workspace still has uncommitted work after the commit prompt, or the Source does
 not accept the done report, the Engine escalates the ticket and halts the run:
 
-1. It records an **Escalation** in the Ledger with the reason, the attempt count, the
-   path of the retained Ticket Worktree, and the session of the Agent that failed, when
-   the Harness tells it (Claude on the Agent SDK does). In place there is no Ticket
-   Worktree to retain: the Escalation records no path, and the tree is left as it is.
-   With a session, the Engine prints `claude --resume <session>` and the Workspace to
-   run it in. The reason
+1. It records an **Escalation** in the Ledger with the reason, the attempt count, and
+   the path of the retained Ticket Worktree. In place there is no Ticket Worktree to
+   retain: the Escalation records no path, and the tree is left as it is. It holds
+   the session of the Agent that failed instead, when the Harness tells it (Claude on
+   the Agent SDK does). In either Workspace, a failed session that the Harness tells
+   makes the Engine print `claude --resume <session>` and the Workspace to run it
+   in. The reason
    is `check failure`,
    `commit failure`, `done report failure`, or, for a failed Strategy, the step that failed, by its position,
    and how its last run failed:
@@ -693,7 +694,7 @@ model by its tier: `low` runs `haiku`, `mid` runs `sonnet`, and `high` runs `opu
 message.
 
 When a session fails, the Engine prints the command that resumes it, `claude --resume
-<session>`, to run in the Workspace, and the Escalation holds the session (see
+<session>`, to run in the Workspace, and an Escalation in place holds the session (see
 [Escalation](#escalation)).
 
 ### Scheduled Harness rotation

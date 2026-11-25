@@ -180,6 +180,24 @@ test('model, effort, and executable on a Harness through Sandcastle are config e
   );
 });
 
+test('HarnessSelector.select gives each entry its own slot, so Claude runs both on the Agent SDK and through Sandcastle', () => {
+  const models = Effect.runSync(
+    HarnessSelector.pipe(
+      Effect.flatMap((selector) => Effect.replicateEffect(selector.select, 3)),
+      Effect.provide(
+        withHarnesses({
+          harnesses: [
+            { name: 'Claude', priority: 2, model: 'opus' },
+            { name: 'Claude', via: 'sandcastle', priority: 1 },
+          ],
+        })
+      )
+    )
+  ).map((harness) => harness.model);
+
+  expect(models).toEqual(['opus', 'opus', 'claude-opus-4-8']);
+});
+
 const hourlyAtTen = {
   freq: 'HOURLY',
   dtstart: '2026-01-01T00:00:00.000Z',

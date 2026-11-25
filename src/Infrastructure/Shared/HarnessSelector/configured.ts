@@ -18,6 +18,8 @@ const isWeighted = (
 ): harnesses is readonly (ConfiguredHarness & { readonly priority: NonNullable<ConfiguredHarness['priority']> })[] =>
   harnesses.length > 0 && harnesses.every((harness) => harness.priority !== undefined);
 
+// The rotation of the entries, each one a slot of its own, so two entries of one
+// Harness, such as Claude on the Agent SDK and Claude through Sandcastle, both run.
 const buildSchedule = (
   harnesses: readonly ConfiguredHarness[],
   resolve: (harness: ConfiguredHarness) => Harness
@@ -25,37 +27,36 @@ const buildSchedule = (
   if (!isWeighted(harnesses)) {
     return harnesses.map(resolve);
   }
-  const names = harnesses.map((harness) => harness.name);
-  const entries = new Map(harnesses.map((harness) => [harness.name, harness]));
 
-  const weights = Object.fromEntries(harnesses.map((harness) => [harness.name, Number(harness.priority)]));
+  const entries = harnesses.map((_, index) => index);
+  const weights = harnesses.map((harness) => Number(harness.priority));
 
-  const leader = names.reduce((a, b) => (weights[a]! >= weights[b]! ? a : b));
+  const leader = entries.reduce((a, b) => (weights[a]! >= weights[b]! ? a : b));
 
-  if (names.some((name) => name !== leader && weights[name] === weights[leader])) {
+  if (entries.some((entry) => entry !== leader && weights[entry] === weights[leader])) {
     throw new Error('Strict leadership requires a unique highest weight');
   }
 
-  const divisor = Object.values(weights).reduce(gcd);
-  const quota = Object.fromEntries(names.map((name) => [name, weights[name]! / divisor]));
-  const used = Object.fromEntries(names.map((name) => [name, 0]));
-  const length = Object.values(quota).reduce((sum, count) => sum + count, 0);
-  const schedule: ConfiguredHarness['name'][] = [];
+  const divisor = weights.reduce(gcd);
+  const quota = weights.map((weight) => weight / divisor);
+  const used = entries.map(() => 0);
+  const length = quota.reduce((sum, count) => sum + count, 0);
+  const schedule: number[] = [];
 
   for (let step = 1; step <= length; step++) {
-    const eligible = names.filter(
-      (name) => used[name]! < quota[name]! && (name === leader || used[name]! + 1 < used[leader]!)
+    const eligible = entries.filter(
+      (entry) => used[entry]! < quota[entry]! && (entry === leader || used[entry]! + 1 < used[leader]!)
     );
 
-    const deficit = (name: ConfiguredHarness['name']) => step * quota[name]! - used[name]! * length;
+    const deficit = (entry: number) => step * quota[entry]! - used[entry]! * length;
 
-    const selected = eligible.reduce((best, name) => (deficit(name) > deficit(best) ? name : best));
+    const selected = eligible.reduce((best, entry) => (deficit(entry) > deficit(best) ? entry : best));
 
     schedule.push(selected);
     used[selected]!++;
   }
 
-  return schedule.map((name) => resolve(entries.get(name)!));
+  return schedule.map((entry) => resolve(harnesses[entry]!));
 };
 
 const makeRotation = (harnesses: readonly ConfiguredHarness[], resolve: (harness: ConfiguredHarness) => Harness) => {

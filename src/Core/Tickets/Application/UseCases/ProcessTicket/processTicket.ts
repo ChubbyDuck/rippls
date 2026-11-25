@@ -18,23 +18,22 @@ import type { ProcessTicketCommand } from './command';
 import { prepareTicketWorktree } from './prepareTicketWorktree';
 
 // A failed ticket keeps its content. The Ledger records the Escalation with the
-// retained Ticket Worktree and the session of the Agent that failed, the Source
-// hears escalated, and only then is the Claim released. A report that fails is
-// logged, and the Claim stays: the exit that follows the halt reports escalated
-// again, and a later Engine that meets the record finishes it. The Engine then
-// halts. A Workspace that is not retained, as the Repository Root in place, gives
-// the Escalation no path and is left as it is. A known session is printed with the
-// command that resumes it, in the Workspace where it ran.
+// retained Ticket Worktree, the Source hears escalated, and only then is the Claim
+// released. A report that fails is logged, and the Claim stays: the exit that
+// follows the halt reports escalated again, and a later Engine that meets the
+// record finishes it. The Engine then halts. A Workspace that is not retained, as
+// the Repository Root in place, gives the Escalation no path and is left as it is;
+// its Escalation holds the session of the Agent that failed instead. A known
+// session is printed with the command that resumes it, in the Workspace where it ran.
 const escalate = (ticket: Ticket, worktree: Worktree, reason: string, session?: string) =>
   Effect.gen(function* () {
     const ledger = yield* Ledger;
     const source = yield* TicketSource;
     const retained = worktree.retained !== false;
-    const escalation = yield* ledger.escalate(ticket.id, {
-      reason,
-      ...(retained ? { worktree: worktree.path } : {}),
-      ...(session === undefined ? {} : { session }),
-    });
+    const escalation = yield* ledger.escalate(
+      ticket.id,
+      retained ? { reason, worktree: worktree.path } : { reason, ...(session === undefined ? {} : { session }) }
+    );
     const kept = retained
       ? `its Ticket Worktree is retained at ${worktree.path}`
       : `its work stays at ${worktree.path} as it is`;
@@ -92,15 +91,23 @@ const landDone = (ticket: Ticket, worktree: Worktree) =>
     );
   });
 
+// Whether a step after the Strategy passed, and the session of the Agent that
+// failed it, when the Harness told it.
+type PostCondition = { readonly passed: boolean; readonly session?: string };
+
 // A step after the Strategy that the Worktree Manager or the Harness cannot carry
-// out fails as its post-condition does: the error is logged and the step yields false.
+// out fails as its post-condition does: the error is logged and the step does not pass.
 const failingOn =
   (messages: { readonly worktree: string; readonly harness: string }) =>
   <R>(step: Effect.Effect<boolean, WorktreeCommandError | HarnessRuntimeError, R>) =>
     step.pipe(
+      Effect.map((passed): PostCondition => ({ passed })),
       Effect.catchTags({
-        WorktreeCommandError: () => Console.error(messages.worktree).pipe(Effect.as(false)),
-        HarnessRuntimeError: () => Console.error(messages.harness).pipe(Effect.as(false)),
+        WorktreeCommandError: () => Console.error(messages.worktree).pipe(Effect.as<PostCondition>({ passed: false })),
+        HarnessRuntimeError: ({ session }) =>
+          Console.error(messages.harness).pipe(
+            Effect.as<PostCondition>({ passed: false, ...(session === undefined ? {} : { session }) })
+          ),
       })
     );
 
@@ -143,14 +150,14 @@ export const processTicket = ({
     }
     // A check command that cannot run, or a fix the Harness cannot carry out, fails
     // the check as a failing command does.
-    const passed = yield* checkTicketWorktree(ticket, worktree, worktreeHarness, check).pipe(
+    const checked = yield* checkTicketWorktree(ticket, worktree, worktreeHarness, check).pipe(
       failingOn({
         worktree: `${ticket.label} could not run its check command`,
         harness: `${ticket.label} could not send the fix prompt to the Harness`,
       })
     );
-    if (!passed) {
-      return yield* escalate(ticket, worktree, 'check failure');
+    if (!checked.passed) {
+      return yield* escalate(ticket, worktree, 'check failure', checked.session);
     }
     // The commit is a post-condition: a worktree still dirty after the commit
     // prompt, one whose state cannot be read, or a commit prompt the Harness fails
@@ -161,8 +168,8 @@ export const processTicket = ({
         harness: `${ticket.label} could not send the commit prompt to the Harness`,
       })
     );
-    if (!committed) {
-      return yield* escalate(ticket, worktree, 'commit failure');
+    if (!committed.passed) {
+      return yield* escalate(ticket, worktree, 'commit failure', committed.session);
     }
     yield* landDone(ticket, worktree);
   }).pipe(
