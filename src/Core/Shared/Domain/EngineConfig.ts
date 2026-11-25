@@ -21,10 +21,49 @@ export const HarnessPriority = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Sc
 
 export type HarnessPriority = typeof HarnessPriority.Type;
 
+// How a Harness runs its Agents: through the Agent SDK, which only Claude has, or
+// through Sandcastle (see ADR-0007).
+export const HarnessVia = Schema.Literals(['agent-sdk', 'sandcastle']);
+
+export type HarnessVia = typeof HarnessVia.Type;
+
+// The reasoning effort of an Agent on the Agent SDK.
+export const AgentEffort = Schema.Literals(['low', 'medium', 'high', 'xhigh', 'max']);
+
+export type AgentEffort = typeof AgentEffort.Type;
+
+// The keys that only a Harness on the Agent SDK reads.
+const agentSdkKeys = ['model', 'effort', 'executable'] as const;
+
+// Claude runs on the Agent SDK unless its entry says otherwise; every other Harness
+// runs through Sandcastle.
+export const viaOf = (harness: { readonly name: HarnessName; readonly via?: HarnessVia }): HarnessVia =>
+  harness.via ?? (harness.name === 'Claude' ? 'agent-sdk' : 'sandcastle');
+
+const runsOnTheAgentSdk = Schema.makeFilter(
+  (harness: { readonly name: HarnessName; readonly via?: HarnessVia } & Partial<Record<(typeof agentSdkKeys)[number], unknown>>) => {
+    if (harness.via === 'agent-sdk' && harness.name !== 'Claude') {
+      return { path: ['via'], issue: `Only Claude runs on the Agent SDK; ${harness.name} runs through Sandcastle` };
+    }
+    return viaOf(harness) === 'agent-sdk'
+      ? undefined
+      : agentSdkKeys
+          .filter((key) => harness[key] !== undefined)
+          .map((key) => ({ path: [key], issue: `"${key}" applies only to Claude on the Agent SDK` }));
+  }
+);
+
+// One Harness of a rotation. `model`, `effort`, and `executable` (the path of the
+// `claude` executable, which is otherwise the one on PATH) apply only to Claude on
+// the Agent SDK.
 export const ConfiguredHarness = Schema.Struct({
   name: HarnessName,
   priority: Schema.optionalKey(HarnessPriority),
-});
+  via: Schema.optionalKey(HarnessVia),
+  model: Schema.optionalKey(Schema.NonEmptyString),
+  effort: Schema.optionalKey(AgentEffort),
+  executable: Schema.optionalKey(Schema.NonEmptyString),
+}).check(runsOnTheAgentSdk);
 
 export type ConfiguredHarness = typeof ConfiguredHarness.Type;
 
@@ -388,7 +427,7 @@ export type EngineConfigValue = typeof EngineConfigSchema.Type;
 export type EngineFileConfig = typeof EngineConfigSchema.Encoded;
 
 export const defaultEngineConfig: EngineConfigValue = {
-  harnesses: [{ name: 'Codex' }, { name: 'Cursor' }, { name: 'Claude' }, { name: 'OpenCode' }],
+  harnesses: [{ name: 'Claude' }],
   schedule: [],
   pollInterval: defaultPollInterval,
   defaultKind: defaultTicketKind,

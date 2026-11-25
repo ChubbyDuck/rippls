@@ -68,10 +68,10 @@ export const makeLedgerMemory = (holder: ClaimHolder = { process: 1, host: 'memo
     ticketsClaimedBy: (engine) =>
       Effect.sync(() => [...claims.values()].filter((held) => held.engine === engine).map((held) => held.ticket)),
     read: (tickets) => Effect.sync(() => pick(claims, tickets)),
-    escalate: (ticket, { reason, worktree }) =>
+    escalate: (ticket, { reason, worktree, session }) =>
       Effect.sync(() => {
         const attempts = ((escalated.get(ticket) ?? cleared.get(ticket))?.attempts ?? 0) + 1;
-        const escalation = Escalation.make({ ticket, reason, attempts, worktree });
+        const escalation = Escalation.make({ ticket, reason, attempts, worktree, session });
         escalated.set(ticket, escalation);
         cleared.delete(ticket);
         return escalation;

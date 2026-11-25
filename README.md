@@ -107,7 +107,8 @@ You need:
   - `opencode` for OpenCode
 
 Only the Harness CLIs named in your configuration need to be installed. With no
-config file, Rippls uses Codex, Cursor, Claude, and OpenCode.
+config file, Rippls uses Claude alone, on the Agent SDK (see
+[Claude on the Agent SDK](#claude-on-the-agent-sdk)), so `claude` must be on your PATH.
 
 Install the CLI:
 
@@ -139,7 +140,7 @@ to the **Repository Root**, so starting inside one app of a monorepo runs that a
 queue. It prints the queue it uses when a run starts. With no queue there, it fails and
 names `rippls init` and the `source.ticketsDir` key. A configured `ticketsDir` wins over
 the lookup, and may be a path relative to the **Repository Root**. Rippls also defaults
-to the four named Harnesses and needs no config file.
+to Claude as its only Harness and needs no config file.
 
 Add `.agents/tickets/1-first-ticket.md`:
 
@@ -359,8 +360,9 @@ A claimed ticket also shows the holder of its Claim: the Engine, the Runner (or 
 Runner yet`), the process ID, and the host. A ticket whose only Claim is stale shows
 the holder of that Claim the same way, marked `Stale Claim`, so you can tell a running
 Claim from one whose process has ended. An escalated ticket shows the reason of its
-Escalation, the attempt count, and the path of its retained Ticket Worktree, or `in
-place` for a ticket of the in-place Workspace. For a
+Escalation, the attempt count, the path of its retained Ticket Worktree, or `in
+place` for a ticket of the in-place Workspace, and the session of the Agent that
+failed, when the Escalation holds one. For a
 failed Strategy, the reason names the step that failed, by its position in the
 Strategy, and how it failed: a Harness error, its time limit, or a verdict other than
 pass. A blocked
@@ -511,9 +513,12 @@ When a Strategy fails, the check command still fails after its fix attempts, the
 Workspace still has uncommitted work after the commit prompt, or the Source does
 not accept the done report, the Engine escalates the ticket and halts the run:
 
-1. It records an **Escalation** in the Ledger with the reason, the attempt count, and
-   the path of the retained Ticket Worktree. In place there is no Ticket Worktree to
-   retain: the Escalation records no path, and the tree is left as it is. The reason
+1. It records an **Escalation** in the Ledger with the reason, the attempt count, the
+   path of the retained Ticket Worktree, and the session of the Agent that failed, when
+   the Harness tells it (Claude on the Agent SDK does). In place there is no Ticket
+   Worktree to retain: the Escalation records no path, and the tree is left as it is.
+   With a session, the Engine prints `claude --resume <session>` and the Workspace to
+   run it in. The reason
    is `check failure`,
    `commit failure`, `done report failure`, or, for a failed Strategy, the step that failed, by its position,
    and how its last run failed:
@@ -577,8 +582,8 @@ values replace, so a repository that sets `harnesses` replaces the user's list, 
 Strategy given for a Kind replaces that Kind's Strategy whole. Neither file is required.
 A relative `ticketsDir` in either file is resolved against the **Repository Root**.
 
-With neither file, Rippls uses Codex, Cursor, Claude, and OpenCode, and a folder Source
-at the nearest `.agents/tickets` (see [Quick start](#quick-start-with-folder-tickets)).
+With neither file, Rippls uses Claude on the Agent SDK, and a folder Source at the
+nearest `.agents/tickets` (see [Quick start](#quick-start-with-folder-tickets)).
 
 With neither file, the work happens in place, one ticket at a time (see
 [Workspace](#workspace)).
@@ -655,6 +660,41 @@ harnesses: [
 
 Harness selection is independent of Runner identity. A Runner can process successive
 tickets with different Harnesses.
+
+### Claude on the Agent SDK
+
+Claude runs through the Agent SDK unless its entry says `via: 'sandcastle'`, which
+keeps the older path through Sandcastle and `claude --print`. Codex, Cursor, and
+OpenCode always run through Sandcastle (see
+[ADR 0007](docs/adr/0007-claude-harness-on-the-agent-sdk.md)).
+
+```ts
+harnesses: [
+  {
+    name: 'Claude',
+    via: 'agent-sdk', // the default for Claude; or 'sandcastle'
+    model: 'opus', // optional; the CLI's default model without it
+    effort: 'high', // optional: low, medium, high, xhigh, or max
+    executable: '/opt/homebrew/bin/claude', // optional; the `claude` on PATH without it
+  },
+],
+```
+
+`model`, `effort`, and `executable` apply only to Claude on the Agent SDK; on any other
+entry they are config errors.
+
+Each session is the full Claude Code agent: the Claude Code system prompt, your user,
+project, and local settings, and auto permission mode. It runs in the Workspace with
+your environment, less `CLAUDECODE` and every `CLAUDE_CODE_` variable, so a run started
+from inside a Claude Code session starts a top-level one. A Step's model demand picks a
+model by its tier: `low` runs `haiku`, `mid` runs `sonnet`, and `high` runs `opus`;
+`fast` and `generation` do not constrain it. A demand with no tier runs the configured
+`model`, or the CLI's default. A verdict step reads its signal from the session's final
+message.
+
+When a session fails, the Engine prints the command that resumes it, `claude --resume
+<session>`, to run in the Workspace, and the Escalation holds the session (see
+[Escalation](#escalation)).
 
 ### Scheduled Harness rotation
 
@@ -839,14 +879,18 @@ otlpTraceUrl: 'http://127.0.0.1:4318/v1/traces',
 ```
 
 Omit `otlpTraceUrl` when no OTLP HTTP trace collector is running. Full Harness logs are
-written under `.sandcastle/logs/`, separately from the concise Engine output.
+written under `.sandcastle/logs/`, one file per Harness run named by its label,
+separately from the concise Engine output. Claude on the Agent SDK writes each message
+of its session there as one JSON line, then what the CLI wrote to stderr.
 
 ### Environment of the Agent
 
 An Agent runs with its Workspace as its working directory: the Repository Root in
-place, or its Ticket Worktree. `.sandcastle/.env` is normally ignored by Git, so a
-Ticket Worktree has none. Rippls reads the
-`.sandcastle/.env` of the **Repository Root** and passes its keys to every Agent, as
+place, or its Ticket Worktree. Claude on the Agent SDK takes your environment (see
+[Claude on the Agent SDK](#claude-on-the-agent-sdk)). For a Harness through Sandcastle,
+`.sandcastle/.env` is normally ignored by Git, so a Ticket Worktree has none. Rippls
+reads the `.sandcastle/.env` of the **Repository Root** and passes its keys to every
+Agent through Sandcastle, as
 Sandcastle reads the file for a run in the Repository Root: a key with a value there
 wins over the same key in the shell, and a key with an empty value is left to the
 shell. A missing file is not an error.

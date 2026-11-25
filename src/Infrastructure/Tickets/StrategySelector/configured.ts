@@ -29,12 +29,14 @@ const optionsOf = (step: StrategyStep, ticket: Ticket, index: number): HarnessRu
 
 // One step: a Harness run within the time limit and, for a verdict step, the pass
 // signal. Anything else fails the step, which runs again up to its retry count.
-// The failure names the step by its position and the way its last run failed.
+// The failure names the step by its position and the way its last run failed, and
+// holds the session of that run when the Harness told it.
 const runStep = (step: StrategyStep, ticket: Ticket, harness: Harness, index: number) => {
-  const failed = (failure: StepFailure) => new StrategyRuntimeError({ step: index + 1, failure });
+  const failed = (failure: StepFailure, session?: string) =>
+    new StrategyRuntimeError({ step: index + 1, failure, ...(session === undefined ? {} : { session }) });
   const run = harness
     .run(promptOf(step, ticket, harness), optionsOf(step, ticket, index))
-    .pipe(Effect.mapError(() => failed('Harness error')));
+    .pipe(Effect.mapError((error) => failed('Harness error', error.session)));
   const limited =
     step.timeLimit === undefined
       ? run
@@ -42,7 +44,7 @@ const runStep = (step: StrategyStep, ticket: Ticket, harness: Harness, index: nu
   return limited.pipe(
     Effect.filterOrFail(
       (result) => step.verdict !== true || result.completionSignal === VERDICT_PASS,
-      () => failed('verdict other than pass')
+      (result) => failed('verdict other than pass', result.session)
     ),
     Effect.retry({ times: step.retries ?? 0 }),
     Effect.withSpan('strategy.step', { attributes: { step: index + 1, verdict: step.verdict === true } })

@@ -82,9 +82,10 @@ export const ticketStatuses = ({ project }: ShowStatusCommand) =>
 const holderOf = ({ engine, runner, process, host }: Claim) =>
   `Engine ${engine}, ${runner === undefined ? 'no Runner yet' : `Runner ${runner}`}, process ${process}, host ${host}`;
 
-const describeEscalation = ({ reason, attempts, worktree }: Escalation) =>
+const describeEscalation = ({ reason, attempts, worktree, session }: Escalation) =>
   `Escalation: ${reason}, ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'}` +
-  (worktree === undefined ? ', in place' : `, Ticket Worktree ${worktree}`);
+  (worktree === undefined ? ', in place' : `, Ticket Worktree ${worktree}`) +
+  (session === undefined ? '' : `, session ${session}`);
 
 const describeBlockers = ({ open, unresolved }: OutstandingBlockers) =>
   [

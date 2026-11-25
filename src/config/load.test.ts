@@ -34,12 +34,12 @@ test('defaults to a folder source with no tickets folder when no config file exi
   const root = await withTempRoot(() => Effect.void);
 
   expect(await load(root)).toEqual({
-    harnesses: [{ name: 'Codex' }, { name: 'Cursor' }, { name: 'Claude' }, { name: 'OpenCode' }],
+    harnesses: [{ name: 'Claude' }],
     source: { _tag: 'folder' },
   });
 
   expect(Effect.runSync(engineConfig.parse(engineConfigProvider(await load(root))))).toEqual({
-    harnesses: [{ name: 'Codex' }, { name: 'Cursor' }, { name: 'Claude' }, { name: 'OpenCode' }],
+    harnesses: [{ name: 'Claude' }],
     schedule: [],
     source: { _tag: 'folder' },
     pollInterval: defaultPollInterval,
@@ -244,7 +244,7 @@ test('neither file is required, and a missing user config folder is no error', a
   const root = await withTempRoot(() => Effect.void);
 
   expect(await loadWithUser({ root, userDir: path.join(root, 'no-such-folder') })).toEqual({
-    harnesses: [{ name: 'Codex' }, { name: 'Cursor' }, { name: 'Claude' }, { name: 'OpenCode' }],
+    harnesses: [{ name: 'Claude' }],
     source: { _tag: 'folder' },
   });
 });

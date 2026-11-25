@@ -1,13 +1,41 @@
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
 import * as NodePath from '@effect/platform-node/NodePath';
-import { ConfigProvider, Effect, Layer } from 'effect';
+import { query } from '@anthropic-ai/claude-agent-sdk';
+import { run } from '@ai-hero/sandcastle';
+import { ConfigProvider, Effect, FileSystem, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
-import { expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 
 import { RepositoryRoot } from '~/Core/Shared/Domain/RepositoryRoot';
 import { HarnessSelector } from '~/Core/Shared/Ports/HarnessSelector';
 
 import { ConfiguredHarnessesLive } from './configured';
+
+vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: vi.fn() }));
+
+vi.mock('@ai-hero/sandcastle', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@ai-hero/sandcastle')>()),
+  run: vi.fn(),
+}));
+
+const queryMock = vi.mocked(query);
+const runMock = vi.mocked(run);
+
+// A session that ends with a successful result.
+const succeedingSession = () =>
+  Object.assign(
+    (async function* () {
+      yield { type: 'result', subtype: 'success', is_error: false, result: 'Done.', session_id: 'session-1' };
+    })(),
+    { close: () => undefined }
+  ) as unknown as ReturnType<typeof query>;
+
+beforeEach(() => {
+  queryMock.mockReset();
+  queryMock.mockImplementation(succeedingSession);
+  runMock.mockReset();
+  runMock.mockResolvedValue({ completionSignal: undefined, iterations: [], stdout: '', commits: [], branch: 'main' });
+});
 
 const namesOf = (harnesses: ReadonlyArray<{ readonly name: string }>) => harnesses.map((harness) => harness.name);
 
@@ -71,8 +99,85 @@ test('HarnessSelector.select follows the weighted priority cycle', () => {
   ).toEqual(['Codex', 'Codex', 'Cursor', 'Claude', 'OpenCode', 'Codex', 'Cursor', 'Claude', 'Codex', 'Cursor']);
 });
 
-test('HarnessSelector.select uses every registered harness when harnesses are absent', () => {
-  expect(take(8, {})).toEqual(['Codex', 'Cursor', 'Claude', 'OpenCode', 'Codex', 'Cursor', 'Claude', 'OpenCode']);
+test('HarnessSelector.select uses Claude alone when harnesses are absent', () => {
+  expect(take(3, {})).toEqual(['Claude', 'Claude', 'Claude']);
+});
+
+// Runs the first selected Harness in a new Repository Root, with a `claude` on PATH,
+// and tells which of the Agent SDK and Sandcastle ran the Agent.
+const runFirst = (entries: Record<string, unknown>) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: 'rippls-selector-' });
+        yield* fs.writeFileString(`${root}/claude`, '#!/bin/sh\n');
+        yield* fs.chmod(`${root}/claude`, 0o755);
+        vi.stubEnv('PATH', root);
+        const harness = yield* HarnessSelector.pipe(
+          Effect.flatMap((selector) => selector.select),
+          Effect.provide(
+            ConfiguredHarnessesLive.pipe(
+              Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(entries))),
+              Layer.provide(Layer.mergeAll(Layer.succeed(RepositoryRoot, root), NodePath.layer, NodeFileSystem.layer))
+            )
+          )
+        );
+        yield* harness.run('do the work', { label: 'ticket-1', cwd: root });
+        return {
+          name: harness.name,
+          agentSdk: queryMock.mock.calls.map(([call]) => call.options?.pathToClaudeCodeExecutable),
+          sandcastle: runMock.mock.calls.length,
+          root,
+        };
+      })
+    ).pipe(Effect.provide(NodeFileSystem.layer), Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())))
+  );
+
+test('HarnessSelector runs Claude on the Agent SDK with no config, with the `claude` on PATH', async () => {
+  const ran = await runFirst({});
+
+  expect(ran).toEqual({ name: 'Claude', agentSdk: [`${ran.root}/claude`], sandcastle: 0, root: ran.root });
+});
+
+test('HarnessSelector runs Claude through Sandcastle when its entry says `via: sandcastle`', async () => {
+  const ran = await runFirst({ harnesses: [{ name: 'Claude', via: 'sandcastle' }] });
+
+  expect(ran).toEqual({ name: 'Claude', agentSdk: [], sandcastle: 1, root: ran.root });
+});
+
+test('HarnessSelector runs Claude on the Agent SDK with the configured executable', async () => {
+  const ran = await runFirst({ harnesses: [{ name: 'Claude', executable: '/opt/claude/bin/claude' }] });
+
+  expect(ran.agentSdk).toEqual(['/opt/claude/bin/claude']);
+});
+
+const configErrorOf = (entries: Record<string, unknown>) =>
+  Effect.runSync(
+    HarnessSelector.pipe(
+      Effect.provide(withHarnesses(entries)),
+      Effect.flip,
+      Effect.map((error) => String(error))
+    )
+  );
+
+test('a Harness other than Claude on the Agent SDK is a config error', () => {
+  expect(configErrorOf({ harnesses: [{ name: 'Codex', via: 'agent-sdk' }] })).toContain(
+    'Only Claude runs on the Agent SDK; Codex runs through Sandcastle'
+  );
+});
+
+test('model, effort, and executable on a Harness through Sandcastle are config errors', () => {
+  const error = configErrorOf({
+    harnesses: [{ name: 'Claude', via: 'sandcastle', model: 'opus', effort: 'low', executable: '/bin/claude' }],
+  });
+
+  expect(error).toContain('"model" applies only to Claude on the Agent SDK');
+  expect(error).toContain('"effort" applies only to Claude on the Agent SDK');
+  expect(error).toContain('"executable" applies only to Claude on the Agent SDK');
+  expect(configErrorOf({ harnesses: [{ name: 'Cursor', model: 'opus' }] })).toContain(
+    '"model" applies only to Claude on the Agent SDK'
+  );
 });
 
 const hourlyAtTen = {

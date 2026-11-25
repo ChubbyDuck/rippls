@@ -30,14 +30,9 @@ const defaultValues = {
 const load = (entries: Record<string, unknown>) =>
   engineConfig.parse(ConfigProvider.fromUnknown(entries));
 
-test('engineConfig uses the default harness list when harnesses are absent', () => {
+test('engineConfig uses Claude alone when harnesses are absent', () => {
   expect(Effect.runSync(load({}))).toEqual(defaultEngineConfig);
-  expect(defaultEngineConfig.harnesses).toEqual([
-    { name: 'Codex' },
-    { name: 'Cursor' },
-    { name: 'Claude' },
-    { name: 'OpenCode' },
-  ]);
+  expect(defaultEngineConfig.harnesses).toEqual([{ name: 'Claude' }]);
 });
 
 test('engineConfig reads harness names without priorities', () => {

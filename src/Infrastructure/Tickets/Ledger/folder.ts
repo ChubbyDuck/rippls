@@ -239,12 +239,12 @@ export const ledgerFolder = (gitCommonDir: string, holder: ClaimHolder) =>
       // Only the Engine that holds the Claim escalates a ticket, so the attempt
       // count is read and raised without a race. The count continues from a
       // cleared Escalation.
-      const escalate = (ticket: TicketId, { reason, worktree }: EscalationCause) =>
+      const escalate = (ticket: TicketId, { reason, worktree, session }: EscalationCause) =>
         Effect.gen(function* () {
           const current = yield* readEscalation(escalationOf(ticket));
           const earlier = Option.isSome(current) ? current : yield* readEscalation(clearedOf(ticket));
           const attempts = Option.match(earlier, { onNone: () => 0, onSome: (held) => held.attempts }) + 1;
-          const escalation = Escalation.make({ ticket, reason, attempts, worktree });
+          const escalation = Escalation.make({ ticket, reason, attempts, worktree, session });
           const scratch = yield* writeScratch(encodeEscalation(escalation));
           yield* fs.makeDirectory(escalationsDir, { recursive: true }).pipe(
             Effect.andThen(fs.rename(scratch, escalationOf(ticket))),

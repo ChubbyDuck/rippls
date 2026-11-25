@@ -1,11 +1,11 @@
 import { Clock, DateTime, Effect, FileSystem, Layer, Path } from 'effect';
 
-import type { HarnessName } from '~/Core/Shared/Domain/Properties/HarnessName';
-import { type ConfiguredHarness, EngineConfig, engineConfig } from '~/Core/Shared/Domain/EngineConfig';
+import { type ConfiguredHarness, EngineConfig, engineConfig, viaOf } from '~/Core/Shared/Domain/EngineConfig';
 import { RepositoryRoot } from '~/Core/Shared/Domain/RepositoryRoot';
 import type { Harness } from '~/Core/Shared/Ports/Harness';
 import { HarnessSelector } from '~/Core/Shared/Ports/HarnessSelector';
 
+import { agentSdkHarness } from './agentSdk';
 import { recurrenceCovers } from './recurrence';
 import { registeredHarnessesOf } from './registered';
 
@@ -18,11 +18,15 @@ const isWeighted = (
 ): harnesses is readonly (ConfiguredHarness & { readonly priority: NonNullable<ConfiguredHarness['priority']> })[] =>
   harnesses.length > 0 && harnesses.every((harness) => harness.priority !== undefined);
 
-const buildSchedule = (harnesses: readonly ConfiguredHarness[], resolve: (name: HarnessName) => Harness): Harness[] => {
-  const names = harnesses.map((harness) => harness.name);
+const buildSchedule = (
+  harnesses: readonly ConfiguredHarness[],
+  resolve: (harness: ConfiguredHarness) => Harness
+): Harness[] => {
   if (!isWeighted(harnesses)) {
-    return names.map(resolve);
+    return harnesses.map(resolve);
   }
+  const names = harnesses.map((harness) => harness.name);
+  const entries = new Map(harnesses.map((harness) => [harness.name, harness]));
 
   const weights = Object.fromEntries(harnesses.map((harness) => [harness.name, Number(harness.priority)]));
 
@@ -36,14 +40,14 @@ const buildSchedule = (harnesses: readonly ConfiguredHarness[], resolve: (name: 
   const quota = Object.fromEntries(names.map((name) => [name, weights[name]! / divisor]));
   const used = Object.fromEntries(names.map((name) => [name, 0]));
   const length = Object.values(quota).reduce((sum, count) => sum + count, 0);
-  const schedule: HarnessName[] = [];
+  const schedule: ConfiguredHarness['name'][] = [];
 
   for (let step = 1; step <= length; step++) {
     const eligible = names.filter(
       (name) => used[name]! < quota[name]! && (name === leader || used[name]! + 1 < used[leader]!)
     );
 
-    const deficit = (name: HarnessName) => step * quota[name]! - used[name]! * length;
+    const deficit = (name: ConfiguredHarness['name']) => step * quota[name]! - used[name]! * length;
 
     const selected = eligible.reduce((best, name) => (deficit(name) > deficit(best) ? name : best));
 
@@ -51,10 +55,10 @@ const buildSchedule = (harnesses: readonly ConfiguredHarness[], resolve: (name: 
     used[selected]!++;
   }
 
-  return schedule.map(resolve);
+  return schedule.map((name) => resolve(entries.get(name)!));
 };
 
-const makeRotation = (harnesses: readonly ConfiguredHarness[], resolve: (name: HarnessName) => Harness) => {
+const makeRotation = (harnesses: readonly ConfiguredHarness[], resolve: (harness: ConfiguredHarness) => Harness) => {
   const items = buildSchedule(harnesses, resolve);
   let next = 0;
   return {
@@ -66,8 +70,13 @@ export const HarnessSelectorLive = Layer.effect(
   HarnessSelector,
   Effect.gen(function* () {
     const config = yield* EngineConfig;
-    const registered = registeredHarnessesOf(yield* RepositoryRoot, yield* Path.Path, yield* FileSystem.FileSystem);
-    const resolve = (name: HarnessName): Harness => registered[name];
+    const repositoryRoot = yield* RepositoryRoot;
+    const path = yield* Path.Path;
+    const fs = yield* FileSystem.FileSystem;
+    const registered = registeredHarnessesOf(repositoryRoot, path, fs);
+    // Claude runs on the Agent SDK unless its entry selects Sandcastle (see ADR-0007).
+    const resolve = (harness: ConfiguredHarness): Harness =>
+      viaOf(harness) === 'agent-sdk' ? agentSdkHarness(harness, repositoryRoot, path, fs) : registered[harness.name];
     const fallback = makeRotation(config.harnesses, resolve);
     const islands = (config.schedule ?? []).map((island) => ({
       rrule: island.rrule,

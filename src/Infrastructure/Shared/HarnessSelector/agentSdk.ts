@@ -1,0 +1,176 @@
+import { delimiter } from 'node:path';
+import { type Options, query, type SDKMessage, type SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
+import { Console, Effect, type FileSystem, Option, type Path, Stream } from 'effect';
+
+import type { AgentEffort } from '~/Core/Shared/Domain/EngineConfig';
+import { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRuntimeError';
+import type { Harness, ModelDemand, ModelTier } from '~/Core/Shared/Ports/Harness';
+
+import { harnessLogOf, ignoreHarnessLogs } from './harnessLogs';
+
+/** What config sets on the Claude Harness on the Agent SDK. */
+export interface AgentSdkSettings {
+  readonly model?: string;
+  readonly effort?: AgentEffort;
+  readonly executable?: string;
+}
+
+// A tier names a model by its alias, so Rippls names no model version that goes stale.
+const aliases: Record<ModelTier, string> = { low: 'haiku', mid: 'sonnet', high: 'opus' };
+
+/**
+ * The model of a run: the alias of the demanded tier, else the configured model,
+ * else none, so the CLI runs its own default. `fast` and `generation` do not
+ * constrain it.
+ */
+export const modelOf = (demand: ModelDemand | undefined, configured: string | undefined): string | undefined =>
+  demand?.tier === undefined ? configured : aliases[demand.tier];
+
+const isClaudeCodeVariable = (key: string) => key === 'CLAUDECODE' || key.startsWith('CLAUDE_CODE_');
+
+/**
+ * The environment of the Agent: the caller's, without the variables of a Claude
+ * Code session, so a run started inside one starts a top-level session.
+ */
+export const agentEnvironmentOf = (env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> =>
+  Object.fromEntries(Object.entries(env).filter(([key]) => !isClaudeCodeVariable(key)));
+
+const isExecutableFile = (fs: FileSystem.FileSystem, file: string) =>
+  fs.stat(file).pipe(
+    Effect.map((info) => info.type === 'File' && (info.mode & 0o111) !== 0),
+    Effect.orElseSucceed(() => false)
+  );
+
+/**
+ * The `claude` executable the Agent SDK starts: the configured one, else the first
+ * on PATH. The SDK always gets an explicit executable, so the package needs no
+ * platform-specific binary.
+ */
+export const claudeExecutableOf = (
+  configured: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+  fs: FileSystem.FileSystem,
+  path: Path.Path
+): Effect.Effect<Option.Option<string>> =>
+  configured === undefined
+    ? Effect.findFirst(
+        (env.PATH ?? '')
+          .split(delimiter)
+          .filter((dir) => dir !== '')
+          .map((dir) => path.join(dir, 'claude')),
+        (candidate) => isExecutableFile(fs, candidate)
+      )
+    : Effect.succeed(Option.some(configured));
+
+/** What one run gives the options of the Agent SDK. */
+export interface AgentSdkRun {
+  readonly executable: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly model?: string;
+  readonly effort?: AgentEffort;
+}
+
+/**
+ * The options of a session: the full Claude Code agent, with its system prompt,
+ * the user, project, and local setting sources, and auto permission mode, in the
+ * Workspace.
+ */
+export const agentSdkOptionsOf = ({ executable, cwd, env, model, effort }: AgentSdkRun): Options => ({
+  pathToClaudeCodeExecutable: executable,
+  cwd,
+  env: agentEnvironmentOf(env),
+  systemPrompt: { type: 'preset', preset: 'claude_code' },
+  settingSources: ['user', 'project', 'local'],
+  permissionMode: 'auto',
+  ...(model === undefined ? {} : { model }),
+  ...(effort === undefined ? {} : { effort }),
+});
+
+/**
+ * The completion signal of a final message: of the signals it contains, the one
+ * it states last, so a closing verdict wins over one it quoted earlier.
+ */
+export const completionSignalOf = (finalMessage: string, signals: readonly string[] | undefined): string | undefined =>
+  (signals ?? [])
+    .map((signal) => ({ signal, at: finalMessage.lastIndexOf(signal) }))
+    .filter(({ at }) => at !== -1)
+    .reduce<{ readonly signal: string; readonly at: number } | undefined>(
+      (latest, found) => (latest === undefined || found.at > latest.at ? found : latest),
+      undefined
+    )?.signal;
+
+const sessionOf = (message: SDKMessage): string | undefined =>
+  'session_id' in message && typeof message.session_id === 'string' ? message.session_id : undefined;
+
+/**
+ * Claude on the Agent SDK. Each run starts a session of the `claude` executable in
+ * the Workspace and writes every message of it, one JSON line each, to the per-run
+ * log file under its label, with what the CLI wrote to stderr. A session that ends
+ * without a successful result fails with its identity, when it has one.
+ */
+export const agentSdkHarness = (
+  settings: AgentSdkSettings,
+  repositoryRoot: string,
+  path: Path.Path,
+  fs: FileSystem.FileSystem
+): Harness => ({
+  name: 'Claude',
+  model: settings.model ?? 'default',
+  run: (prompt, options) =>
+    Effect.gen(function* () {
+      const executable = yield* claudeExecutableOf(settings.executable, process.env, fs, path);
+      if (Option.isNone(executable)) {
+        yield* Console.error(
+          'No `claude` executable is on PATH: install Claude Code, or set `executable` on the Claude Harness entry'
+        );
+        return yield* new HarnessRuntimeError({});
+      }
+      yield* ignoreHarnessLogs(fs, path, repositoryRoot);
+      const log = harnessLogOf(path, repositoryRoot, options.label);
+      const append = (line: string) => fs.writeFileString(log, `${line}\n`, { flag: 'a' }).pipe(Effect.ignore);
+      const model = modelOf(options.model, settings.model);
+      const stderr: string[] = [];
+      let session: string | undefined;
+      let result: SDKResultMessage | undefined;
+      const failed = () => new HarnessRuntimeError(session === undefined ? {} : { session });
+      const run = query({
+        prompt,
+        options: {
+          ...agentSdkOptionsOf({
+            executable: executable.value,
+            cwd: options.cwd ?? repositoryRoot,
+            env: process.env,
+            ...(model === undefined ? {} : { model }),
+            ...(settings.effort === undefined ? {} : { effort: settings.effort }),
+          }),
+          stderr: (data) => {
+            stderr.push(data);
+          },
+        },
+      });
+      yield* Stream.fromAsyncIterable(run, failed).pipe(
+        Stream.runForEach((message) =>
+          Effect.sync(() => {
+            session ??= sessionOf(message);
+            if (message.type === 'result') {
+              result = message;
+            }
+          }).pipe(Effect.andThen(append(JSON.stringify(message))))
+        ),
+        Effect.ensuring(
+          Effect.sync(() => run.close()).pipe(
+            Effect.andThen(Effect.suspend(() => (stderr.length === 0 ? Effect.void : append(stderr.join('')))))
+          )
+        )
+      );
+      if (result?.subtype !== 'success' || result.is_error) {
+        return yield* failed();
+      }
+      return {
+        completionSignal: completionSignalOf(result.result, options.completionSignal),
+        session: result.session_id,
+        finalMessage: result.result,
+      };
+    }),
+});

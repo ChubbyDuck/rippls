@@ -44,12 +44,14 @@ import { type AfterMerge, TicketSource } from '~/Core/Tickets/Ports/TicketSource
 import { type CommandRun, type Worktree, WorktreeManager } from '~/Core/Tickets/Ports/WorktreeManager';
 import { makeLedgerMemory } from '~/Infrastructure/Tickets/Ledger/memory';
 import { makeRunLogMemory } from '~/Infrastructure/Tickets/RunLog/memory';
+import { configuredStrategy } from '~/Infrastructure/Tickets/StrategySelector/configured';
 import { StrategySelectorNoop } from '~/Infrastructure/Tickets/StrategySelector/noop';
 import { doneMoveMessage, TicketSourceFolderLive } from '~/Infrastructure/Tickets/TicketSource/folder';
 import { WorktreeManagerInPlaceLive } from '~/Infrastructure/Tickets/WorktreeManager/inPlace';
 import { WorktreeManagerLive } from '~/Infrastructure/Tickets/WorktreeManager/sandcastle';
 
 import { retryTicket } from '../RetryTicket/retryTicket';
+import { formatStatusLines, ticketStatuses } from '../ShowStatus/showStatus';
 
 import type { RunEngineCommand } from './command';
 import { createEngine } from './createEngine';
@@ -2030,7 +2032,7 @@ test('runEngine prints the Run Log when the run ends with a failure', async () =
   const runLog = makeRunLogMemory();
   const layer = Layer.mergeAll(
     fakeSource([sampleTicket(1)]).layer,
-    runLogWritingHarness(runLog, [], Effect.fail(new HarnessRuntimeError())),
+    runLogWritingHarness(runLog, [], Effect.fail(new HarnessRuntimeError({}))),
     StrategySelectorNoop,
     Layer.succeed(Console.Console, capturingConsole(messages))
   );
@@ -2766,7 +2768,7 @@ test('runEngine escalates with no merge when the Harness fails on the commit pro
       model: 'default-model',
       run: (_prompt, options) =>
         options.label.endsWith('-commit')
-          ? Effect.fail(new HarnessRuntimeError())
+          ? Effect.fail(new HarnessRuntimeError({}))
           : Effect.succeed({ completionSignal: undefined }),
     } satisfies Harness),
   });
@@ -2990,6 +2992,38 @@ test('runEngine in place escalates a failed ticket with no worktree path, and a 
   expect(result.subjects).toBe('init');
   expect(ledger.escalated.has(id(1))).toBe(false);
   expect(ledger.done.size).toBe(0);
+});
+
+test('runEngine in place prints the resume command of a failed session, and its Escalation holds the session, which status shows', async () => {
+  const ledger = makeLedgerMemory();
+  const messages: string[] = [];
+  // The Agent's session ends without success, and the Harness tells its identity.
+  const failingSession: Harness = {
+    name: 'Claude',
+    model: 'default',
+    run: () => Effect.fail(new HarnessRuntimeError({ session: 'session-7' })),
+  };
+  const oneStep = Layer.succeed(StrategySelector, {
+    select: (kind) => Effect.succeed(configuredStrategy(kind, [{ prompt: 'Implement {{id}}.' }])),
+  });
+  const result = await runInPlace(
+    Effect.gen(function* () {
+      const repository = yield* inPlaceRepository({ '01-first.md': standardTemplate('01', 'First', 'None') });
+      const layer = inPlaceLayer(repository, ledger, failingSession, oneStep, messages);
+      const halt = yield* executeEngine({ limit: 1 }).pipe(Random.withSeed('test'), Effect.provide(layer), Effect.flip);
+      const status = yield* ticketStatuses({}).pipe(Effect.provide(layer));
+      return { halt, status: formatStatusLines(status), root: repository.root };
+    })
+  );
+
+  expect(result.halt).toEqual(new EngineHalted({ ticketId: id(1), reason: 'strategy failure: step 1, Harness error' }));
+  expect(messages).toContain(`Inspect or resume its session in ${result.root} with: claude --resume session-7`);
+  expect(ledger.escalated.get(id(1))).toEqual(
+    Escalation.make({ ticket: id(1), reason: 'strategy failure: step 1, Harness error', attempts: 1, session: 'session-7' })
+  );
+  expect(result.status).toEqual([
+    'folder:1  First  escalated  (Escalation: strategy failure: step 1, Harness error, 1 attempt, in place, session session-7)',
+  ]);
 });
 
 test('runEngine in place scopes the run to a Project and runs the check command of that Project, on the current branch', async () => {

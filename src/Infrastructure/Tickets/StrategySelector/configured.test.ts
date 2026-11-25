@@ -175,7 +175,7 @@ test('the time limit ends a step, which then counts as failed', async () => {
 
 test('a Harness error fails the Strategy and runs no further step', async () => {
   const { harness, calls } = harnessOf((prompt) =>
-    prompt.startsWith('Implement.') ? Effect.fail(new HarnessRuntimeError()) : Effect.succeed({ completionSignal: undefined })
+    prompt.startsWith('Implement.') ? Effect.fail(new HarnessRuntimeError({})) : Effect.succeed({ completionSignal: undefined })
   );
 
   const outcome = await run([{ prompt: 'Before.' }, { prompt: 'Implement.' }, { prompt: 'After.' }], harness);
@@ -183,6 +183,20 @@ test('a Harness error fails the Strategy and runs no further step', async () => 
   expect(outcome).toEqual(Result.fail(new StrategyRuntimeError({ step: 2, failure: 'Harness error' })));
   expect(reasonOf(outcome)).toEqual(Option.some('strategy failure: step 2, Harness error'));
   expect(calls).toHaveLength(2);
+});
+
+test('a failed step holds the session of its last run, for a Harness error and for a verdict other than pass', async () => {
+  const { harness: erring } = harnessOf(() => Effect.fail(new HarnessRuntimeError({ session: 'session-erring' })));
+  const { harness: failing } = harnessOf(() =>
+    Effect.succeed({ completionSignal: 'VERDICT:FAIL', session: 'session-failing', finalMessage: 'VERDICT:FAIL' })
+  );
+
+  expect(await run([{ prompt: 'Implement.' }], erring)).toEqual(
+    Result.fail(new StrategyRuntimeError({ step: 1, failure: 'Harness error', session: 'session-erring' }))
+  );
+  expect(await run([verdictStep], failing)).toEqual(
+    Result.fail(new StrategyRuntimeError({ step: 1, failure: 'verdict other than pass', session: 'session-failing' }))
+  );
 });
 
 // Selects the Strategy of a Ticket Kind and runs it, so the test sees its prompts.

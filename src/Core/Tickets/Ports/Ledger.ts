@@ -39,9 +39,9 @@ export class Ledger extends Context.Service<
     /** The Claims held on the given tickets. A ticket with no Claim is absent. */
     readonly read: (tickets: readonly TicketId[]) => Effect.Effect<ReadonlyMap<TicketId, Claim>, LedgerError>;
     /**
-     * Records an Escalation of the ticket, with the reason and the path of the
-     * retained Ticket Worktree, if any. Each Escalation of the same ticket raises
-     * its attempt count by one.
+     * Records an Escalation of the ticket, with the reason, the path of the
+     * retained Ticket Worktree, if any, and the session of the Agent that failed,
+     * if known. Each Escalation of the same ticket raises its attempt count by one.
      */
     readonly escalate: (ticket: TicketId, cause: EscalationCause) => Effect.Effect<Escalation, LedgerError>;
     /**

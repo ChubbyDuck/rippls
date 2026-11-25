@@ -356,6 +356,20 @@ describe('showStatus', () => {
     ]);
   });
 
+  it('prints the session of the Agent that failed, when the Escalation holds one', async () => {
+    const withSession = Escalation.make({
+      ticket: id(5),
+      reason: 'strategy failure: step 1, Harness error',
+      attempts: 1,
+      session: 'session-5',
+    });
+    const layer = setup([ticket(5)], { escalations: [withSession] });
+
+    expect(await printed(layer)).toEqual([
+      'folder:5  Ticket 5  escalated  (Escalation: strategy failure: step 1, Harness error, 1 attempt, in place, session session-5)',
+    ]);
+  });
+
   it('prints each unreadable ticket with its reason, and a dash for a file with no identity', async () => {
     const layer = setup([ticket(1)], { unreadable });
 

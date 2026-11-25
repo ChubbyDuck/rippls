@@ -31,6 +31,10 @@ export interface HarnessRunOptions {
 export interface HarnessRunResult {
   // The matched completion signal, or undefined when the harness emitted none.
   readonly completionSignal: string | undefined;
+  // The identity of the Agent's session, for a Harness that tells it.
+  readonly session?: string;
+  // The Agent's final message, for a Harness that tells it.
+  readonly finalMessage?: string;
 }
 
 // A reusable coding integration. Each run invokes a new Agent using the selected model.

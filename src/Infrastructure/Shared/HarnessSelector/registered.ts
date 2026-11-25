@@ -6,6 +6,8 @@ import { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRunt
 import type { HarnessName } from '~/Core/Shared/Domain/Properties/HarnessName';
 import type { Harness, HarnessRunOptions, ModelDemand, ModelGeneration, ModelTier } from '~/Core/Shared/Ports/Harness';
 
+import { harnessLogOf, ignoreHarnessLogs } from './harnessLogs';
+
 type CatalogEntry = {
   readonly id: string;
   readonly tier: ModelTier;
@@ -101,28 +103,11 @@ const modelIdOf = (
 
 const loggingOf = (path: Path.Path, repositoryRoot: string, label: string) => ({
   type: 'file' as const,
-  path: path.join(repositoryRoot, '.sandcastle', 'logs', `${label}.log`),
+  path: harnessLogOf(path, repositoryRoot, label),
   verbose: true,
 });
 
 const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === 'NotFound';
-
-// The logs folder keeps itself out of Git with an ignore file of its own, so that a
-// log never makes the Workspace dirty: in place, the logs are inside the Repository
-// Root that the clean check reads. An ignore file already there is kept. A folder
-// that cannot be written is left to the run, which reports its own failure.
-const ignoreLogs = (fs: FileSystem.FileSystem, path: Path.Path, repositoryRoot: string) => {
-  const logs = path.join(repositoryRoot, '.sandcastle', 'logs');
-  const ignoreFile = path.join(logs, '.gitignore');
-  return fs.exists(ignoreFile).pipe(
-    Effect.flatMap((exists) =>
-      exists
-        ? Effect.void
-        : fs.makeDirectory(logs, { recursive: true }).pipe(Effect.andThen(fs.writeFileString(ignoreFile, '*\n')))
-    ),
-    Effect.ignore
-  );
-};
 
 // The keys of the Repository Root's `.sandcastle/.env`. Sandcastle reads that file
 // from the run's working directory, and in a Ticket Worktree it does not exist (Git
@@ -167,7 +152,7 @@ const rootEnvOf = (
   fs.readFileString(path.join(repositoryRoot, '.sandcastle', '.env')).pipe(
     Effect.map(envFileKeysOf),
     Effect.catchIf(isNotFound, () => Effect.succeed({})),
-    Effect.mapError(() => new HarnessRuntimeError())
+    Effect.mapError(() => new HarnessRuntimeError({}))
   );
 
 // Runs one prompt through the Sandcastle API on the host, with no container. With
@@ -192,7 +177,7 @@ const sandcastleHarness = (
       }
       const provider = providers[name][selected.id]!;
       const env = yield* rootEnvOf(fs, path, repositoryRoot);
-      yield* ignoreLogs(fs, path, repositoryRoot);
+      yield* ignoreHarnessLogs(fs, path, repositoryRoot);
       return yield* Effect.tryPromise({
         try: (signal) =>
           run({
@@ -204,7 +189,7 @@ const sandcastleHarness = (
             ...(options.completionSignal === undefined ? {} : { completionSignal: [...options.completionSignal] }),
             logging: loggingOf(path, repositoryRoot, options.label),
           }),
-        catch: () => new HarnessRuntimeError(),
+        catch: () => new HarnessRuntimeError({}),
       });
     }).pipe(Effect.map((result) => ({ completionSignal: result.completionSignal }))),
 });

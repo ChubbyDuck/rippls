@@ -18,23 +18,32 @@ import type { ProcessTicketCommand } from './command';
 import { prepareTicketWorktree } from './prepareTicketWorktree';
 
 // A failed ticket keeps its content. The Ledger records the Escalation with the
-// retained Ticket Worktree, the Source hears escalated, and only then is the Claim
-// released. A report that fails is logged, and the Claim stays: the exit that
-// follows the halt reports escalated again, and a later Engine that meets the
-// record finishes it. The Engine then halts. A Workspace that is not retained, as
-// the Repository Root in place, gives the Escalation no path and is left as it is.
-const escalate = (ticket: Ticket, worktree: Worktree, reason: string) =>
+// retained Ticket Worktree and the session of the Agent that failed, the Source
+// hears escalated, and only then is the Claim released. A report that fails is
+// logged, and the Claim stays: the exit that follows the halt reports escalated
+// again, and a later Engine that meets the record finishes it. The Engine then
+// halts. A Workspace that is not retained, as the Repository Root in place, gives
+// the Escalation no path and is left as it is. A known session is printed with the
+// command that resumes it, in the Workspace where it ran.
+const escalate = (ticket: Ticket, worktree: Worktree, reason: string, session?: string) =>
   Effect.gen(function* () {
     const ledger = yield* Ledger;
     const source = yield* TicketSource;
     const retained = worktree.retained !== false;
-    const escalation = yield* ledger.escalate(ticket.id, retained ? { reason, worktree: worktree.path } : { reason });
+    const escalation = yield* ledger.escalate(ticket.id, {
+      reason,
+      ...(retained ? { worktree: worktree.path } : {}),
+      ...(session === undefined ? {} : { session }),
+    });
     const kept = retained
       ? `its Ticket Worktree is retained at ${worktree.path}`
       : `its work stays at ${worktree.path} as it is`;
     yield* Console.error(
       `${ticket.label} failed (${reason}) and is escalated after ${escalation.attempts} attempt(s); ${kept}`
     );
+    if (session !== undefined) {
+      yield* Console.error(`Inspect or resume its session in ${worktree.path} with: claude --resume ${session}`);
+    }
     yield* source.report(ticket.id, 'escalated').pipe(
       Effect.andThen(ledger.release(ticket.id)),
       Effect.catchTag('TicketEventNotReported', (error) =>
@@ -130,7 +139,7 @@ export const processTicket = ({
       .run(ticket, worktreeHarness)
       .pipe(Effect.withSpan('strategy.run', { attributes: { harness: harness.name, strategy: strategy.name } }));
     if (Result.isFailure(outcome)) {
-      return yield* escalate(ticket, worktree, outcome.failure.message);
+      return yield* escalate(ticket, worktree, outcome.failure.message, outcome.failure.session);
     }
     // A check command that cannot run, or a fix the Harness cannot carry out, fails
     // the check as a failing command does.
