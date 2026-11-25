@@ -306,6 +306,32 @@ to the Source the end state that the Ledger shows for each: done, escalated, or 
 The Claims of another Engine on the same
 Repository Root stay in place, so two Engines can run side by side.
 
+### The Run Log
+
+Each run leaves a **Run Log** for you: a file named by the run's start time in UTC, such
+as `2026-11-25T18-24-50Z.md`, in a `run-logs` folder next to the tickets folder
+(`.agents/run-logs` for the default queue; with a Linear Source, `.agents/run-logs` at the
+Repository Root). The Agents write it, not the Engine: a heading per ticket, and one
+bullet per entry, marked **Question** (a decision only you can make, with the options and
+the one the Agent took) or **Follow-up** (a defect or gap left unfixed). Every Workspace
+writes to the same file, at its absolute path in the Repository Root.
+
+At start, the Engine creates the folder with its own `.gitignore`, which ignores
+everything in it, so a Run Log never makes the tree dirty and never shows up in a merge.
+A folder that exists is kept as it is. On every exit, a failure included, the Engine
+prints the Run Log with its entry count, if an Agent wrote one:
+
+```text
+Run Log at /repo/.agents/run-logs/2026-11-25T18-24-50Z.md, with 2 entries:
+
+## 04-add-the-status-line.md
+
+- **Question:** keep the `--short` flag or drop it? Kept it.
+- **Follow-up:** the status line wraps at 80 columns.
+```
+
+Run Logs pile up, one per run, until you settle them.
+
 ## Ticket status
 
 ```text

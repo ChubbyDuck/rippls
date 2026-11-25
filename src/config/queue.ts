@@ -70,3 +70,17 @@ export const locateQueue = (
 // The line a run prints at its start, naming the queue it uses.
 export const queueLine = (source: LocatedTicketSource): string =>
   source._tag === 'folder' ? `Queue: ${source.ticketsDir}` : `Queue: the Linear team ${source.teamId}`;
+
+const RUN_LOGS_FOLDER = 'run-logs';
+
+// The folder of the Run Logs: next to the tickets folder of a folder Source. A
+// Linear Source has no tickets folder, so its Run Logs go where the queue would be,
+// in `.agents` at the Repository Root.
+export const runLogsDir = (source: LocatedTicketSource, root: string) =>
+  Path.Path.pipe(
+    Effect.map((path) =>
+      source._tag === 'folder'
+        ? path.join(path.dirname(source.ticketsDir), RUN_LOGS_FOLDER)
+        : path.join(root, path.dirname(QUEUE_FOLDER), RUN_LOGS_FOLDER)
+    )
+  );

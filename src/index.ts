@@ -5,7 +5,7 @@ import { Config, Console, Effect, Layer, Option, Schema } from 'effect';
 import { Argument, Command, Flag } from 'effect/unstable/cli';
 
 import { EngineFileConfigLive } from '~/config/layer';
-import { locateQueue, queueLine } from '~/config/queue';
+import { locateQueue, queueLine, runLogsDir } from '~/config/queue';
 import {
   checkConfig,
   commitConfig,
@@ -30,11 +30,13 @@ import { ConcurrencyNotInPlace } from '~/Core/Tickets/Domain/Exceptions/Concurre
 import { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import { QueueNotFound } from '~/Core/Tickets/Domain/Exceptions/QueueNotFound';
 import { RepositoryRootDirty } from '~/Core/Tickets/Domain/Exceptions/RepositoryRootDirty';
+import { RunLogError } from '~/Core/Tickets/Domain/Exceptions/RunLogError';
 import { TicketNotEscalated } from '~/Core/Tickets/Domain/Exceptions/TicketNotEscalated';
 import { TicketNotOfSource } from '~/Core/Tickets/Domain/Exceptions/TicketNotOfSource';
 import { ConfiguredHarnessesLive } from '~/Infrastructure/Shared/HarnessSelector/configured';
 import { makeTracingLayer } from '~/Infrastructure/Shared/Tracing/otlp';
 import { LedgerFolderLive } from '~/Infrastructure/Tickets/Ledger/folder';
+import { RunLogFolderLive } from '~/Infrastructure/Tickets/RunLog/folder';
 import { StrategySelectorLive } from '~/Infrastructure/Tickets/StrategySelector/configured';
 import { liveTicketSource } from '~/Infrastructure/Tickets/TicketSource/fromSource';
 import { WorktreeManagerInPlaceLive } from '~/Infrastructure/Tickets/WorktreeManager/inPlace';
@@ -71,6 +73,13 @@ const worktreeManagerFor = (workspace: Workspace, located: LocatedTicketSource) 
         ? WorktreeManagerLive(root)
         : WorktreeManagerInPlaceLive(root, located._tag === 'folder' ? located.ticketsDir : undefined)
     )
+  );
+
+// The Run Log of this run, in the Repository Root, at one path for every Workspace.
+const runLogFor = (located: LocatedTicketSource) =>
+  RepositoryRoot.pipe(
+    Effect.flatMap((root) => runLogsDir(located, root)),
+    Effect.map(RunLogFolderLive)
   );
 
 const ticketSourceFor = (source: Option.Option<TicketSourceTag>) =>
@@ -114,6 +123,7 @@ const engine = Command.make(
       const commit = yield* commitConfig;
       const workspace = yield* workspaceConfig;
       const worktreeManager = yield* worktreeManagerFor(workspace, located);
+      const runLog = yield* runLogFor(located);
       return yield* runEngine({
         project: Option.getOrUndefined(project),
         limit: Option.getOrUndefined(limit),
@@ -124,7 +134,7 @@ const engine = Command.make(
         pollInterval,
         check,
         commit,
-      }).pipe(Effect.provide(Layer.merge(ticketSource, worktreeManager)));
+      }).pipe(Effect.provide(Layer.mergeAll(ticketSource, worktreeManager, runLog)));
     })
   )
 );
@@ -166,7 +176,8 @@ const isExplained = (error: unknown): error is Error =>
   error instanceof TicketNotOfSource ||
   error instanceof QueueNotFound ||
   error instanceof ConcurrencyNotInPlace ||
-  error instanceof RepositoryRootDirty;
+  error instanceof RepositoryRootDirty ||
+  error instanceof RunLogError;
 
 const describeError = (error: unknown) =>
   error instanceof Config.ConfigError ? error.cause.message : isExplained(error) ? error.message : error;

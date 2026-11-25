@@ -1,6 +1,6 @@
 # Rippls in one sitting
 
-**What it is:** a CLI (`rippls`) you run inside any Git repo. It pulls tickets from a folder of Markdown files or from Linear, hands each one to a coding-agent CLI (Claude Code, Codex, Cursor, OpenCode) in its Workspace, then lands the result or escalates to a human. The Workspace is in place by default: the Repository Root on its current branch, with nothing to merge. With `workspace: worktree`, it is an isolated Git worktree that is merged on success ([ADR 0005](docs/adr/0005-in-place-workspace-by-default.md)). It is about 5,900 lines of TypeScript on Effect 4 (RC), with 10,700 lines of tests. Tests (569), typecheck and lint all pass right now.
+**What it is:** a CLI (`rippls`) you run inside any Git repo. It pulls tickets from a folder of Markdown files or from Linear, hands each one to a coding-agent CLI (Claude Code, Codex, Cursor, OpenCode) in its Workspace, then lands the result or escalates to a human. The Workspace is in place by default: the Repository Root on its current branch, with nothing to merge. With `workspace: worktree`, it is an isolated Git worktree that is merged on success ([ADR 0005](docs/adr/0005-in-place-workspace-by-default.md)). It is about 5,900 lines of TypeScript on Effect 4 (RC), with 10,700 lines of tests. Tests (587), typecheck and lint all pass right now.
 
 ## The one flow to hold in your head
 
@@ -45,12 +45,13 @@ rippls ──► RunEngine ─────────────────�
    on exit: report the end state the Ledger shows (`done`, ◄─────────────┘
    `escalated`, else `released`) for this Engine's Claims, and remove
    each record once its report succeeds (else it stays: a Stale Claim,
-   which the next Engine finishes)
+   which the next Engine finishes); then, on every exit, print the Run
+   Log with its entry count, if an Agent wrote one
 ```
 
 The Ledger in `<git-common-dir>/rippls/ledger/` holds every Claim, the Escalations in `escalations/`, the cleared ones in `cleared/`, and done in `done/`. Its `replacing/` folder holds, per ticket, the new Claim of the one caller that is replacing its Stale Claim. `rippls status` reads it with the Source and changes nothing; `rippls retry <ticket>` reports `retried` and moves the Escalation into `cleared/`, and the next Ticket Processing of the ticket continues in its retained Ticket Worktree. In place, merge and close does nothing, the done move is a commit on the current branch (or a plain move when Git does not track the ticket), and an Escalation keeps no worktree: it records no path, and a retry leaves the tree as it is.
 
-## Layout: hexagonal, nine ports
+## Layout: hexagonal, ten ports
 
 The code lives in three places: `src/Core` (domain, use cases and port interfaces, with no infrastructure imports), `src/Infrastructure` (adapters) and `src/config` (config file loading: the user config merged under the repository config, and the nearest-queue lookup of the folder Source).
 
@@ -64,6 +65,7 @@ The code lives in three places: `src/Core` (domain, use cases and port interface
 | `Harness` | [registered.ts](src/Infrastructure/Shared/HarnessSelector/registered.ts) | Sandcastle agent providers, the model catalog, and the keys of the Repository Root's `.sandcastle/.env` |
 | `WorktreeManager` | [inPlace.ts](src/Infrastructure/Tickets/WorktreeManager/inPlace.ts), [sandcastle.ts](src/Infrastructure/Tickets/WorktreeManager/sandcastle.ts) | In place (the default `workspace`): the Repository Root on its current branch, no merge, and changed paths from `git status --porcelain -z` but the untracked files under the tickets folder. Ticket Worktrees: Sandcastle `createWorktree` + `git merge --no-ff`, and every changed path `git status --porcelain -z` lists. Both run the check command through a shell |
 | `Ledger` | [folder.ts](src/Infrastructure/Tickets/Ledger/folder.ts) | One Claim record per ticket in `<git-common-dir>/rippls/ledger/`, Escalations in its `escalations/` folder, cleared ones in `cleared/`, done in `done/`, and the replace of a Stale Claim in `replacing/` ([ADR 0004](docs/adr/0004-read-only-tickets-and-the-ledger.md)) |
+| `RunLog` | [folder.ts](src/Infrastructure/Tickets/RunLog/folder.ts) | This run's Run Log: a file named by the run's start time in UTC, in a `run-logs` folder next to the tickets folder (for Linear, `.agents/run-logs` at the Repository Root), whose own `.gitignore` ignores everything in it |
 | `FixtureWriter` | [folder.ts](src/Infrastructure/Tickets/FixtureWriter/folder.ts) | The fixture ticket files of `pnpm generate`. Only the generator uses it |
 
 `Engine` and `Runner` are plain entities with identities and deliberately have no ports; the orchestration lives in the use cases ([ADR 0001](docs/adr/0001-separate-engine-and-runner-from-orchestration.md)).
@@ -72,7 +74,7 @@ The code lives in three places: `src/Core` (domain, use cases and port interface
 
 1. [CONTEXT.md](CONTEXT.md) is the vocabulary; every name in the code comes from it.
 2. [src/index.ts](src/index.ts) defines the CLI flags and wires all the layers together.
-3. [runEngine.ts](src/Core/Tickets/Application/UseCases/RunEngine/runEngine.ts) holds the runner pool, the stream, the end of a Drain once Idle or the idle timeout of a Watch, and the end of each Claim on exit; a Drain then lists the tickets it held back.
+3. [runEngine.ts](src/Core/Tickets/Application/UseCases/RunEngine/runEngine.ts) holds the runner pool, the stream, the end of a Drain once Idle or the idle timeout of a Watch, and the end of each Claim on exit; a Drain then lists the tickets it held back. The run prepares the folder of its Run Log at start and prints the Run Log last.
 4. [processTicket.ts](src/Core/Tickets/Application/UseCases/ProcessTicket/processTicket.ts) is the lifecycle in the diagram above.
 5. [entity.ts](src/Core/Tickets/Domain/Entities/Ticket/entity.ts) is the Ticket: an identity, a Title, and a body, with every other field read as a hint with a fallback. It has no transitions: the Claim, the Escalation, and done live in the Ledger, and done also in the Source.
 6. [configured.ts](src/Infrastructure/Tickets/StrategySelector/configured.ts) runs a Strategy: its configured steps in order, each with its own prompt, model demand, time limit, retries, and optional verdict.

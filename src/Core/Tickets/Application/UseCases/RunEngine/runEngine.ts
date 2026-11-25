@@ -8,6 +8,7 @@ import type { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/
 import { endSaga } from '~/Core/Tickets/Application/Services/endSaga';
 import { ConcurrencyNotInPlace } from '~/Core/Tickets/Domain/Exceptions/ConcurrencyNotInPlace';
 import { Ledger } from '~/Core/Tickets/Ports/Ledger';
+import { RunLog } from '~/Core/Tickets/Ports/RunLog';
 import { WorktreeManager } from '~/Core/Tickets/Ports/WorktreeManager';
 
 import { processTicket } from '../ProcessTicket/processTicket';
@@ -15,6 +16,7 @@ import type { RunEngineCommand } from './command';
 import { createEngine } from './createEngine';
 import { ensureWorktreesWritable } from './ensureWorktreesWritable';
 import { makeIdleClock } from './idleClock';
+import { printRunLog } from './printRunLog';
 import { reportHeld } from './reportHeld';
 import { reportUnreadable } from './reportUnreadable';
 import { requireCleanRoot } from './requireCleanRoot';
@@ -41,7 +43,7 @@ const endOwnClaims = (engine: EngineId) =>
     Effect.catchTag('LedgerError', (error) => Console.error('Failed to release the Claims of the Engine after the run', error))
   );
 
-export const runEngine = Effect.fn('engine.run')(function* ({
+const runTickets = Effect.fnUntraced(function* ({
   project,
   limit,
   concurrency = 1,
@@ -52,11 +54,6 @@ export const runEngine = Effect.fn('engine.run')(function* ({
   check,
   commit,
 }: RunEngineCommand) {
-  // In place, every Runner would share the Repository Root, so the run fails
-  // before it touches anything. In place needs no worktrees directory.
-  if (workspace === 'in-place' && concurrency > 1) {
-    return yield* new ConcurrencyNotInPlace({ concurrency });
-  }
   const root = yield* RepositoryRoot;
   if (workspace === 'worktree') {
     yield* ensureWorktreesWritable(root);
@@ -109,4 +106,18 @@ export const runEngine = Effect.fn('engine.run')(function* ({
   if (yield* Ref.get(endedIdle)) {
     yield* reportHeld(project);
   }
+});
+
+export const runEngine = Effect.fn('engine.run')(function* (command: RunEngineCommand) {
+  // In place, every Runner would share the Repository Root, so the run fails
+  // before it touches anything. In place needs no worktrees directory.
+  const { concurrency = 1, workspace = defaultWorkspace } = command;
+  if (workspace === 'in-place' && concurrency > 1) {
+    return yield* new ConcurrencyNotInPlace({ concurrency });
+  }
+  // The run starts with the folder of its Run Log, and prints the Run Log on every
+  // exit, a failure or an interruption included.
+  const runLog = yield* RunLog;
+  yield* runLog.prepare;
+  return yield* runTickets(command).pipe(Effect.ensuring(printRunLog));
 });

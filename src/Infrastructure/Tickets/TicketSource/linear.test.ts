@@ -26,6 +26,7 @@ import { TicketSource } from '~/Core/Tickets/Ports/TicketSource';
 import { WorktreeManager } from '~/Core/Tickets/Ports/WorktreeManager';
 import { makeLedgerMemory } from '~/Infrastructure/Tickets/Ledger/memory';
 import { toLinearId } from '~/Infrastructure/Tickets/LinearApi/codec';
+import { makeRunLogMemory } from '~/Infrastructure/Tickets/RunLog/memory';
 
 import { TicketSourceLinearLive } from './linear';
 
@@ -731,6 +732,7 @@ const linearEngineLayer = (
   Layer.mergeAll(
     withRepo(api),
     ledger.layer,
+    makeRunLogMemory().layer,
     Path.layer,
     FileSystem.layerNoop({ exists: () => Effect.succeed(true), access: () => Effect.void }),
     Layer.succeed(RepositoryRoot, '/repo'),

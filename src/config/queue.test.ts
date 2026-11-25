@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 import { TicketsDir } from '~/Core/Shared/Domain/EngineConfig';
 import { RepositoryRoot } from '~/Core/Shared/Domain/RepositoryRoot';
 
-import { locateQueue, nearestQueue, queueLine } from './queue';
+import { locateQueue, nearestQueue, queueLine, runLogsDir } from './queue';
 
 // A temporary folder by its real path, with the folders given below it.
 const tree = (...folders: readonly string[]) =>
@@ -129,4 +129,14 @@ test('the start line names the queue the run uses', () => {
     'Queue: /repo/apps/web/.agents/tickets'
   );
   expect(queueLine({ _tag: 'linear', teamId: 'team-1' })).toBe('Queue: the Linear team team-1');
+});
+
+test('the Run Logs of a folder Source sit in a run-logs folder next to its tickets folder', async () => {
+  expect(
+    await run(runLogsDir({ _tag: 'folder', ticketsDir: TicketsDir.make('/repo/apps/web/.agents/tickets') }, '/repo'))
+  ).toBe('/repo/apps/web/.agents/run-logs');
+});
+
+test('the Run Logs of a Linear Source sit in .agents/run-logs at the Repository Root', async () => {
+  expect(await run(runLogsDir({ _tag: 'linear', teamId: 'team-1' }, '/repo'))).toBe('/repo/.agents/run-logs');
 });

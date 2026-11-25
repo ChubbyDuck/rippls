@@ -29,6 +29,7 @@ import { ConcurrencyNotInPlace } from '~/Core/Tickets/Domain/Exceptions/Concurre
 import { EngineHalted } from '~/Core/Tickets/Domain/Exceptions/EngineHalted';
 import { RepositoryRootDirty } from '~/Core/Tickets/Domain/Exceptions/RepositoryRootDirty';
 import { RepositoryRootNotFound } from '~/Core/Tickets/Domain/Exceptions/RepositoryRootNotFound';
+import { RunLogError } from '~/Core/Tickets/Domain/Exceptions/RunLogError';
 import { StrategyRuntimeError } from '~/Core/Tickets/Domain/Exceptions/StrategyRuntimeError';
 import { TicketEventNotReported } from '~/Core/Tickets/Domain/Exceptions/TicketEventNotReported';
 import { TicketNotFound } from '~/Core/Tickets/Domain/Exceptions/TicketNotFound';
@@ -37,10 +38,12 @@ import { renderPrompt } from '~/Core/Tickets/Domain/Services/promptTemplate';
 import { WorktreeCloseError } from '~/Core/Tickets/Domain/Exceptions/WorktreeCloseError';
 import { WorktreeCommandError } from '~/Core/Tickets/Domain/Exceptions/WorktreeCommandError';
 import { Ledger } from '~/Core/Tickets/Ports/Ledger';
+import { RunLog } from '~/Core/Tickets/Ports/RunLog';
 import { StrategySelector } from '~/Core/Tickets/Ports/StrategySelector';
 import { type AfterMerge, TicketSource } from '~/Core/Tickets/Ports/TicketSource';
 import { type CommandRun, type Worktree, WorktreeManager } from '~/Core/Tickets/Ports/WorktreeManager';
 import { makeLedgerMemory } from '~/Infrastructure/Tickets/Ledger/memory';
+import { makeRunLogMemory } from '~/Infrastructure/Tickets/RunLog/memory';
 import { StrategySelectorNoop } from '~/Infrastructure/Tickets/StrategySelector/noop';
 import { doneMoveMessage, TicketSourceFolderLive } from '~/Infrastructure/Tickets/TicketSource/folder';
 import { WorktreeManagerInPlaceLive } from '~/Infrastructure/Tickets/WorktreeManager/inPlace';
@@ -50,7 +53,7 @@ import { retryTicket } from '../RetryTicket/retryTicket';
 
 import type { RunEngineCommand } from './command';
 import { createEngine } from './createEngine';
-import { runEngine as executeEngine } from './runEngine';
+import { runEngine as runEngineWithRunLog } from './runEngine';
 
 // As the real Worktree Manager does, the fake names the branch of a Ticket Worktree
 // from the ticket identity with the characters unsafe in a branch name replaced.
@@ -66,6 +69,10 @@ const WorktreeManagerNoop = Layer.succeed(WorktreeManager, {
   changedPaths: () => Effect.succeed([]),
   mergeAndClose: () => Effect.void,
 });
+
+// The Engine of most tests runs with a Run Log that no Agent writes, so it prints none.
+const executeEngine = (command: RunEngineCommand) =>
+  runEngineWithRunLog(command).pipe(Effect.provide(makeRunLogMemory().layer));
 
 const EngineStartupTest = Layer.mergeAll(
   Path.layer,
@@ -1914,6 +1921,164 @@ test('runEngine in a Drain that ends at its Limit prints no held tickets', async
   await Effect.runPromise(runEngine({ project, limit: 1 }).pipe(Effect.provide(Layer.mergeAll(layer, TestClock.layer()))));
 
   expect(messages.filter((message) => message.includes('Idle') || message.includes('held back'))).toEqual([]);
+});
+
+// The Run Log. The Harness stands for the Agents: it appends a Question and a
+// Follow-up for its ticket to the Run Log at the path the Engine gives, and records
+// that path with the Workspace it ran in.
+
+type RunLogWrite = { readonly workspace: string | undefined; readonly runLog: string };
+
+const runLogWritingHarness = (
+  runLog: ReturnType<typeof makeRunLogMemory>,
+  writes: RunLogWrite[],
+  outcome: Effect.Effect<void, HarnessRuntimeError> = Effect.void
+) =>
+  Layer.effect(
+    HarnessSelector,
+    RunLog.pipe(
+      Effect.map((given) => ({
+        select: Effect.succeed({
+          name: 'default',
+          model: 'default-model',
+          run: (_prompt, options) =>
+            Effect.sync(() => {
+              writes.push({ workspace: options.cwd, runLog: given.path });
+              runLog.append(
+                `## ${options.label}\n\n- **Question:** keep the flag? Kept it.\n- **Follow-up:** the status line wraps.\n\n`
+              );
+            }).pipe(Effect.andThen(outcome), Effect.as({ completionSignal: undefined })),
+        } satisfies Harness),
+      }))
+    )
+  ).pipe(Layer.provide(runLog.layer));
+
+// In place, the Workspace is the Repository Root itself.
+const WorktreeManagerInPlaceNoop = Layer.succeed(WorktreeManager, {
+  prepareProject: () => Effect.succeed({ path: '/repo', branch: 'trunk', retained: false }),
+  prepareTicket: () => Effect.succeed({ path: '/repo', branch: 'trunk', retained: false }),
+  runCommand: () => Effect.die('runCommand should not be called'),
+  changedPaths: () => Effect.succeed([]),
+  mergeAndClose: () => Effect.void,
+});
+
+const runWithRunLog = (
+  command: RunEngineCommand,
+  runLog: ReturnType<typeof makeRunLogMemory>,
+  layer: Layer.Layer<TicketSource | HarnessSelector | StrategySelector>
+) =>
+  runEngineWithRunLog(command).pipe(
+    Random.withSeed('test'),
+    Effect.provide(Layer.mergeAll(EngineStartupTest, makeLedgerMemory().layer, runLog.layer, TestClock.layer(), layer))
+  );
+
+const printedRunLog = (path: string, entries: string, label: string) =>
+  `Run Log at ${path}, with ${entries}:\n\n` +
+  `## ${label}\n\n- **Question:** keep the flag? Kept it.\n- **Follow-up:** the status line wraps.`;
+
+test('runEngine prepares the folder of its Run Log once, at start', async () => {
+  const runLog = makeRunLogMemory();
+  const layer = Layer.mergeAll(fakeSource([]).layer, HarnessSelectorNoop, StrategySelectorNoop);
+
+  await Effect.runPromise(runWithRunLog({ project }, runLog, layer));
+
+  expect(runLog.state.prepared).toBe(1);
+});
+
+test('runEngine in place with a Concurrency above one fails before it prepares the Run Log', async () => {
+  const runLog = makeRunLogMemory();
+  const layer = Layer.mergeAll(fakeSource([]).layer, HarnessSelectorNoop, StrategySelectorNoop);
+
+  const error = await Effect.runPromise(runWithRunLog({ project, concurrency: 2 }, runLog, layer).pipe(Effect.flip));
+
+  expect(error).toEqual(new ConcurrencyNotInPlace({ concurrency: 2 }));
+  expect(runLog.state.prepared).toBe(0);
+});
+
+test.each([
+  { workspace: 'in-place' as const, manager: WorktreeManagerInPlaceNoop, cwd: '/repo' },
+  { workspace: 'worktree' as const, manager: WorktreeManagerNoop, cwd: '/repo/.sandcastle/worktrees/ticket-folder-1' },
+])(
+  'runEngine gives Ticket Processing the Run Log in the Repository Root, $workspace, and prints what the Agents wrote on exit with its entry count',
+  async ({ workspace, manager, cwd }) => {
+    const messages: string[] = [];
+    const writes: RunLogWrite[] = [];
+    const runLog = makeRunLogMemory();
+    const layer = Layer.mergeAll(
+      fakeSource([sampleTicket(1)]).layer,
+      runLogWritingHarness(runLog, writes),
+      StrategySelectorNoop,
+      manager,
+      Layer.succeed(Console.Console, capturingConsole(messages))
+    );
+
+    await Effect.runPromise(runWithRunLog({ project, workspace }, runLog, layer));
+
+    expect(writes).toEqual([{ workspace: cwd, runLog: runLog.path }]);
+    expect(messages.slice(-3)).toEqual([
+      'The Engine is Idle, so the Drain ends',
+      'No tickets are held back',
+      printedRunLog(runLog.path, '2 entries', `ticket-${id(1)}`),
+    ]);
+  }
+);
+
+test('runEngine prints the Run Log when the run ends with a failure', async () => {
+  const messages: string[] = [];
+  const runLog = makeRunLogMemory();
+  const layer = Layer.mergeAll(
+    fakeSource([sampleTicket(1)]).layer,
+    runLogWritingHarness(runLog, [], Effect.fail(new HarnessRuntimeError())),
+    StrategySelectorNoop,
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+
+  const error = await Effect.runPromise(runWithRunLog({ project }, runLog, layer).pipe(Effect.flip));
+
+  expect(error).toEqual(new EngineHalted({ ticketId: id(1), reason: 'strategy failure: step 1, Harness error' }));
+  expect(messages.at(-1)).toBe(printedRunLog(runLog.path, '2 entries', `ticket-${id(1)}`));
+});
+
+test('runEngine prints nothing of a Run Log that no Agent wrote', async () => {
+  const messages: string[] = [];
+  const runLog = makeRunLogMemory();
+  const layer = Layer.mergeAll(
+    fakeSource([sampleTicket(1)]).layer,
+    HarnessSelectorNoop,
+    StrategySelectorNoop,
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+
+  await Effect.runPromise(runWithRunLog({ project }, runLog, layer));
+
+  expect(messages.some((message) => message.includes('Run Log'))).toBe(false);
+  expect(messages.at(-1)).toBe('No tickets are held back');
+});
+
+test('runEngine logs a Run Log that cannot be read, and ends the run as it would have', async () => {
+  const messages: string[] = [];
+  const path = '/repo/.agents/run-logs/2026-11-25T18-24-50Z.md';
+  const unreadable = Layer.succeed(RunLog, {
+    path,
+    prepare: Effect.void,
+    read: Effect.fail(new RunLogError({ path, cause: 'permission denied' })),
+  });
+  const layer = Layer.mergeAll(
+    fakeSource([]).layer,
+    HarnessSelectorNoop,
+    StrategySelectorNoop,
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+
+  const outcome = await Effect.runPromise(
+    runEngineWithRunLog({ project }).pipe(
+      Random.withSeed('test'),
+      Effect.provide(Layer.mergeAll(EngineStartupTest, makeLedgerMemory().layer, unreadable, TestClock.layer(), layer))
+    )
+  );
+
+  expect(outcome).toBeUndefined();
+  expect(messages.at(-1)).toBe(`The Run Log at ${path} cannot be used: permission denied`);
 });
 
 test('runEngine in a Watch keeps polling while Idle and takes a ticket that becomes Eligible on a later poll', async () => {
