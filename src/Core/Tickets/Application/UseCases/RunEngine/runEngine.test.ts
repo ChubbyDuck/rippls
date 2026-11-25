@@ -832,7 +832,7 @@ test('runEngine halts with the name of a slash command that the session does not
 
   expect(error).toEqual(new EngineHalted({ ticketId: id(1), reason: 'the session has no /implement command' }));
   expect(messages).toContain(
-    `Ticket ${id(1)} -- implementation needs the /implement command, which the session does not have; the ticket is not escalated, and its Claim is released`
+    `Ticket ${id(1)} -- implementation needs the /implement command, which the session does not have; the ticket is not escalated, and its Claim is released. Any work of an earlier prompt stays at /repo/.sandcastle/worktrees/ticket-folder-1`
   );
   expect(ledger.escalated.size).toBe(0);
   expect(ledger.claims.size).toBe(0);
@@ -2919,6 +2919,30 @@ test('runEngine escalates with no merge when the Harness fails on the commit pro
 
   expect(outcome).toEqual(Result.fail(new EngineHalted({ ticketId: id(1), reason: 'commit failure' })));
   expect(timeline).toEqual([`${worktreeOf(id(1))} is dirty`]);
+  expect(ledger.done.size).toBe(0);
+});
+
+test('runEngine halts with no Escalation and no merge when the commit prompt names a slash command that the session does not have', async () => {
+  const timeline: string[] = [];
+  const missingCommit = Layer.succeed(HarnessSelector, {
+    select: Effect.succeed({
+      name: 'default',
+      model: 'default-model',
+      run: (_prompt, options) =>
+        options.label.endsWith('-commit')
+          ? Effect.fail(new SlashCommandNotFound({ command: 'commit' }))
+          : Effect.succeed({ completionSignal: undefined }),
+    } satisfies Harness),
+  });
+
+  const { outcome, ledger } = await runWith(checkingWorktrees(timeline, [], [false]), missingCommit);
+
+  expect(outcome).toEqual(
+    Result.fail(new EngineHalted({ ticketId: id(1), reason: 'the session has no /commit command' }))
+  );
+  expect(timeline).toEqual([`${worktreeOf(id(1))} is dirty`]);
+  expect(ledger.escalated.size).toBe(0);
+  expect(ledger.claims.size).toBe(0);
   expect(ledger.done.size).toBe(0);
 });
 

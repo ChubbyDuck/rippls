@@ -210,6 +210,9 @@ test('a prompt that starts with a command the session does not list is not sent,
 
   expect(sent).toEqual([]);
   expect(outcome).toMatchObject({ _tag: 'Failure', failure: new SlashCommandNotFound({ command: 'implement' }) });
+});
+
+test('a missing slash command names the command in its message', () => {
   expect(new SlashCommandNotFound({ command: 'implement' }).message).toBe('the session has no /implement command');
 });
 

@@ -176,9 +176,9 @@ export const agentSdkHarness = (
       // stream before `query` returns, so the stream waits for the Query first.
       const command = slashCommandOf(prompt);
       let missing: string | undefined;
-      const started = Promise.withResolvers<Query>();
+      const queryStarted = Promise.withResolvers<Query>();
       async function* input(): AsyncGenerator<SDKUserMessage> {
-        if (command !== undefined && !listsCommand(await (await started.promise).supportedCommands(), command)) {
+        if (command !== undefined && !listsCommand(await (await queryStarted.promise).supportedCommands(), command)) {
           missing = command;
           return;
         }
@@ -199,7 +199,7 @@ export const agentSdkHarness = (
           },
         },
       });
-      started.resolve(run);
+      queryStarted.resolve(run);
       // A Ctrl-C in the terminal reaches the `claude` process too, which can end
       // before the interrupt reaches this run. As in `claude-loop`, a session that
       // ends after a SIGINT is interrupted, not failed, so it escalates nothing.

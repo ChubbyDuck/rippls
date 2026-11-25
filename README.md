@@ -714,7 +714,10 @@ A prompt that starts with a slash command, such as `/implement {{body}}`, is sen
 when the session lists that command, by its name or an alias. When the session does
 not have it, no prompt is sent, and the Engine halts with a message that names the
 command. The ticket is not escalated: its Claim is released, so it runs again once the
-command exists. A prompt that does not start with a slash command is sent as it is.
+command exists. This holds for every prompt the Engine sends: a step's, the fix
+prompt, and the commit prompt. What an earlier prompt changed stays in the Workspace;
+in place, commit or stash it before the next run, which takes no ticket from a dirty
+tree. A prompt that does not start with a slash command is sent as it is.
 
 With a Concurrency of one, the session streams live in the terminal: its text, each tool
 call with a short result, and a summary line when it ends. Above one, the sessions are
@@ -884,7 +887,9 @@ strategies: {
   failed. Unset, a step has no limit.
 - **Retries.** A failed step runs again, as a new Agent, up to `retries` times (default
   `0`). A step that still fails fails the Strategy, which escalates the ticket (see
-  [Escalation](#escalation)).
+  [Escalation](#escalation)). A slash command that the session does not have fails no
+  step and gets no retry: the run halts without an Escalation (see
+  [Claude on the Agent SDK](#claude-on-the-agent-sdk)).
 - **Verdict.** With `verdict: true`, the Engine appends an instruction to print a pass
   or a fail signal at the end, and reads the signal back. Anything but the pass signal,
   no signal included, fails the step. Your prompt only has to say what to judge.

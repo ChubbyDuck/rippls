@@ -10,7 +10,7 @@ export interface Strategy {
   readonly name: string;
   // The port never fails. The outcome sits in the value as a Result, so the
   // caller decides what a success or a failure means. A slash command that the
-  // session does not list is no failure of the Strategy: it comes back as it is.
+  // session does not list fails no step: the Harness's error is the failure, as it is.
   readonly run: (
     ticket: Ticket,
     harness: Harness

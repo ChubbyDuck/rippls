@@ -56,10 +56,11 @@ const escalate = (ticket: Ticket, worktree: Worktree, reason: string, session?: 
 // A prompt whose slash command the session does not list was never sent, so the
 // ticket is not escalated: the Engine halts with the name of the command, and the
 // exit that follows releases the Claim, so the ticket runs again once the command
-// exists.
-const haltWithoutCommand = (ticket: Ticket, error: SlashCommandNotFound) =>
+// exists. What an earlier step, fix, or commit prompt changed stays in the
+// Workspace as it is.
+const haltOnMissingCommand = (ticket: Ticket, worktree: Worktree, error: SlashCommandNotFound) =>
   Console.error(
-    `${ticket.label} needs the /${error.command} command, which the session does not have; the ticket is not escalated, and its Claim is released`
+    `${ticket.label} needs the /${error.command} command, which the session does not have; the ticket is not escalated, and its Claim is released. Any work of an earlier prompt stays at ${worktree.path}`
   ).pipe(Effect.andThen(Effect.fail(new EngineHalted({ ticketId: ticket.id, reason: error.message }))));
 
 // A ticket is done exactly when its work has landed. The Source hears done before
@@ -154,13 +155,14 @@ export const processTicket = ({
     // Only the Worktree Manager knows the branch, so the preparation is logged once it returns.
     yield* Console.log(`${ticket.label} works in its Workspace on branch ${worktree.branch} at ${worktree.path}`);
     const worktreeHarness = harnessInWorktree(harness, worktree.path, live);
+    const haltOnMissing = (error: SlashCommandNotFound) => haltOnMissingCommand(ticket, worktree, error);
     const outcome = yield* strategy
       .run(ticket, worktreeHarness)
       .pipe(Effect.withSpan('strategy.run', { attributes: { harness: harness.name, strategy: strategy.name } }));
     if (Result.isFailure(outcome)) {
       const failure = outcome.failure;
       return yield* failure._tag === 'SlashCommandNotFound'
-        ? Effect.fail(failure)
+        ? haltOnMissing(failure)
         : escalate(ticket, worktree, failure.message, failure.session);
     }
     // A check command that cannot run, or a fix the Harness cannot carry out, fails
@@ -169,7 +171,8 @@ export const processTicket = ({
       failingOn({
         worktree: `${ticket.label} could not run its check command`,
         harness: `${ticket.label} could not send the fix prompt to the Harness`,
-      })
+      }),
+      Effect.catchTag('SlashCommandNotFound', haltOnMissing)
     );
     if (!checked.passed) {
       return yield* escalate(ticket, worktree, 'check failure', checked.session);
@@ -181,14 +184,14 @@ export const processTicket = ({
       failingOn({
         worktree: `${ticket.label} could not read whether its worktree is clean`,
         harness: `${ticket.label} could not send the commit prompt to the Harness`,
-      })
+      }),
+      Effect.catchTag('SlashCommandNotFound', haltOnMissing)
     );
     if (!committed.passed) {
       return yield* escalate(ticket, worktree, 'commit failure', committed.session);
     }
     yield* landDone(ticket, worktree);
   }).pipe(
-    Effect.catchTag('SlashCommandNotFound', (error) => haltWithoutCommand(ticket, error)),
     Effect.withSpan('runner.run', {
       attributes: {
         'ticket.id': ticket.id,

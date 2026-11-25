@@ -140,7 +140,8 @@ _Avoid_: fallback Strategy, loop prompt
 One prompt of a Strategy that the Engine sends to the Harness, with an optional prompt
 per Harness, model demand, time limit, and retry count. A Step fails on a Harness
 error or its time limit, and a failed Step runs again up to its retry count before
-it fails the Strategy.
+it fails the Strategy. A prompt whose slash command the session does not have is not
+sent and fails no Step: the Engine halts with no Escalation, and releases the Claim.
 _Avoid_: Stage, slash command
 
 **Verdict step**:
