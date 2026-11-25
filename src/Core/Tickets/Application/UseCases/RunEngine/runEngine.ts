@@ -57,6 +57,7 @@ const runTickets = Effect.fnUntraced(function* ({
   check,
   commit,
   skipVerify,
+  classify = false,
 }: SettledRun) {
   const root = yield* RepositoryRoot;
   const runLog = yield* RunLog;
@@ -81,7 +82,15 @@ const runTickets = Effect.fnUntraced(function* ({
   // is left as it is.
   const worktrees = yield* WorktreeManager;
   const cleanRootCheck = workspace === 'in-place' ? requireCleanRoot(worktrees, root) : Effect.void;
-  const tickets = ticketStream(engine.id, { project, clock, pollInterval, watch, onIdle, cleanRootCheck });
+  const tickets = ticketStream(engine.id, {
+    project,
+    clock,
+    pollInterval,
+    watch,
+    onIdle,
+    cleanRootCheck,
+    classify,
+  });
   const limitedTickets = limit === undefined ? tickets : tickets.pipe(Stream.take(limit));
   yield* Effect.annotateCurrentSpan({
     'engine.id': engine.id,

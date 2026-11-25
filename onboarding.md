@@ -12,6 +12,11 @@ rippls ──► RunEngine ─────────────────�
      picks an Eligible ticket:        ──► replace a Stale Claim;          │
      unblocked + unclaimed + hitl:no      report `claimed`                │
      + not escalated + not done                                           │
+     (a classified Source: a Classification                               │
+     of ready stands in for unblocked +                                   │
+     hitl:no; only the tickets whose                                      │
+     Classification no longer holds go                                    │
+     to the Classifier)                                                   │
      in place, before the claim: a dirty                                  │
      Repository Root halts a Drain, and makes                             │
      a Watch skip the poll                                                │
@@ -49,9 +54,9 @@ rippls ──► RunEngine ─────────────────�
    Log with its entry count, if an Agent wrote one
 ```
 
-The Ledger in `<git-common-dir>/rippls/ledger/` holds every Claim, the Escalations in `escalations/`, the cleared ones in `cleared/`, and done in `done/`. Its `replacing/` folder holds, per ticket, the new Claim of the one caller that is replacing its Stale Claim. `rippls status` reads it with the Source and changes nothing; `rippls retry <ticket>` reports `retried` and moves the Escalation into `cleared/`, and the next Ticket Processing of the ticket continues in its retained Ticket Worktree. In place, merge and close does nothing, the done move is a commit on the current branch (or a plain move when Git does not track the ticket), and an Escalation keeps no worktree: it records no path, and a retry leaves the tree as it is.
+The Ledger in `<git-common-dir>/rippls/ledger/` holds every Claim, the Escalations in `escalations/`, the cleared ones in `cleared/`, done in `done/`, and the Classifications in `classifications/`, which the Classifier can give again. Its `replacing/` folder holds, per ticket, the new Claim of the one caller that is replacing its Stale Claim. `rippls status` reads it with the Source and changes nothing; `rippls retry <ticket>` reports `retried` and moves the Escalation into `cleared/`, and the next Ticket Processing of the ticket continues in its retained Ticket Worktree. In place, merge and close does nothing, the done move is a commit on the current branch (or a plain move when Git does not track the ticket), and an Escalation keeps no worktree: it records no path, and a retry leaves the tree as it is.
 
-## Layout: hexagonal, ten ports
+## Layout: hexagonal, eleven ports
 
 The code lives in three places: `src/Core` (domain, use cases and port interfaces, with no infrastructure imports), `src/Infrastructure` (adapters) and `src/config` (config file loading: the user config merged under the repository config, and the nearest-queue lookup of the folder Source).
 
@@ -64,7 +69,8 @@ The code lives in three places: `src/Core` (domain, use cases and port interface
 | `HarnessSelector` | [configured.ts](src/Infrastructure/Shared/HarnessSelector/configured.ts) | The rotation, weighted by priority, and the schedule of Harnesses from config |
 | `Harness` | [agentSdk.ts](src/Infrastructure/Shared/HarnessSelector/agentSdk.ts), [registered.ts](src/Infrastructure/Shared/HarnessSelector/registered.ts) | Claude on the Agent SDK (the default for Claude): the `claude` on PATH or the configured one, every setting source, auto permission mode, the environment less `CLAUDECODE` and `CLAUDE_CODE_*`, tier aliases, the session and final message in the result, the session printed live with the stream renderer of `claude-loop` when the run asks for it, a slash command checked against the commands the session lists before the prompt is sent, and the resume command of an interrupted session ([ADR 0007](docs/adr/0007-claude-harness-on-the-agent-sdk.md)). Through Sandcastle (`via: 'sandcastle'`, and every other Harness): agent providers, the model catalog, and the keys of the Repository Root's `.sandcastle/.env` |
 | `WorktreeManager` | [inPlace.ts](src/Infrastructure/Tickets/WorktreeManager/inPlace.ts), [sandcastle.ts](src/Infrastructure/Tickets/WorktreeManager/sandcastle.ts) | In place (the default `workspace`): the Repository Root on its current branch, no merge, and changed paths from `git status --porcelain -z` but the untracked files under the tickets folder. Ticket Worktrees: Sandcastle `createWorktree` + `git merge --no-ff`, and every changed path `git status --porcelain -z` lists. Both run the check command through a shell, and read the base commit of a session with `git rev-parse HEAD` |
-| `Ledger` | [folder.ts](src/Infrastructure/Tickets/Ledger/folder.ts) | One Claim record per ticket in `<git-common-dir>/rippls/ledger/`, Escalations in its `escalations/` folder, cleared ones in `cleared/`, done in `done/`, and the replace of a Stale Claim in `replacing/` ([ADR 0004](docs/adr/0004-read-only-tickets-and-the-ledger.md)) |
+| `Ledger` | [folder.ts](src/Infrastructure/Tickets/Ledger/folder.ts) | One Claim record per ticket in `<git-common-dir>/rippls/ledger/`, Escalations in its `escalations/` folder, cleared ones in `cleared/`, done in `done/`, the replace of a Stale Claim in `replacing/`, and one Classification record per ticket in `classifications/` ([ADR 0004](docs/adr/0004-read-only-tickets-and-the-ledger.md), [ADR 0006](docs/adr/0006-classifier-judges-eligibility.md)) |
+| `Classifier` | [unavailable.ts](src/Infrastructure/Tickets/Classifier/unavailable.ts) | Judges the open tickets of a classified Source (`classify` on the Source, off by default): one Classification per ticket, ready, HITL, or blocked, with a reason, and a fingerprint. No adapter calls a Model yet, so a classified Source halts a Drain at its first ticket to judge ([ADR 0006](docs/adr/0006-classifier-judges-eligibility.md)) |
 | `RunLog` | [folder.ts](src/Infrastructure/Tickets/RunLog/folder.ts) | This run's Run Log: a file named by the run's start time in UTC, in a `run-logs` folder next to the tickets folder (for Linear, `.agents/run-logs` at the Repository Root), whose own `.gitignore` ignores everything in it |
 | `FixtureWriter` | [folder.ts](src/Infrastructure/Tickets/FixtureWriter/folder.ts) | The fixture ticket files of `pnpm generate`. Only the generator uses it |
 
@@ -76,7 +82,7 @@ The code lives in three places: `src/Core` (domain, use cases and port interface
 2. [src/index.ts](src/index.ts) defines the CLI flags and wires all the layers together. The runtime interrupts the run on the first Ctrl-C; a second one exits at once.
 3. [runEngine.ts](src/Core/Tickets/Application/UseCases/RunEngine/runEngine.ts) holds the runner pool, with a line per Runner when a ticket starts and ends and live sessions only at a Concurrency of one, the stream, the end of a Drain once Idle or the idle timeout of a Watch, and the end of each Claim on exit; a Drain then lists the tickets it held back. The run prepares the folder of its Run Log at start and prints the Run Log last.
 4. [processTicket.ts](src/Core/Tickets/Application/UseCases/ProcessTicket/processTicket.ts) is the lifecycle in the diagram above.
-5. [entity.ts](src/Core/Tickets/Domain/Entities/Ticket/entity.ts) is the Ticket: an identity, a Title, and a body, with every other field read as a hint with a fallback. It has no transitions: the Claim, the Escalation, and done live in the Ledger, and done also in the Source.
+5. [entity.ts](src/Core/Tickets/Domain/Entities/Ticket/entity.ts) is the Ticket: an identity, a Title, and a body, with every other field read as a hint with a fallback; its name and full text, which the Classifier reads, fall back to its identity and body. It has no transitions: the Claim, the Escalation, and done live in the Ledger, and done also in the Source.
 6. [configured.ts](src/Infrastructure/Tickets/StrategySelector/configured.ts) runs a Strategy: its configured steps in order, each with its own prompt, model demand, time limit, retries, and optional verdict.
 
 After that, read whichever adapter you need. The tests sit next to the source and show the style: fake each port with `Layer.succeed`, as in [processTicket.test.ts](src/Core/Tickets/Application/UseCases/ProcessTicket/processTicket.test.ts).

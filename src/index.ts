@@ -26,6 +26,7 @@ import { RepositoryRootLive } from '~/Core/Tickets/Application/UseCases/RunEngin
 import { runEngine } from '~/Core/Tickets/Application/UseCases/RunEngine/runEngine';
 import { showStatus } from '~/Core/Tickets/Application/UseCases/ShowStatus/showStatus';
 import { Project } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Project';
+import { ClassifierError } from '~/Core/Tickets/Domain/Exceptions/ClassifierError';
 import { ConcurrencyNotInPlace } from '~/Core/Tickets/Domain/Exceptions/ConcurrencyNotInPlace';
 import { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import { QueueNotFound } from '~/Core/Tickets/Domain/Exceptions/QueueNotFound';
@@ -35,6 +36,7 @@ import { TicketNotEscalated } from '~/Core/Tickets/Domain/Exceptions/TicketNotEs
 import { TicketNotOfSource } from '~/Core/Tickets/Domain/Exceptions/TicketNotOfSource';
 import { ConfiguredHarnessesLive } from '~/Infrastructure/Shared/HarnessSelector/configured';
 import { makeTracingLayer } from '~/Infrastructure/Shared/Tracing/otlp';
+import { ClassifierUnavailable } from '~/Infrastructure/Tickets/Classifier/unavailable';
 import { LedgerFolderLive } from '~/Infrastructure/Tickets/Ledger/folder';
 import { RunLogFolderLive } from '~/Infrastructure/Tickets/RunLog/folder';
 import { StrategySelectorLive } from '~/Infrastructure/Tickets/StrategySelector/configured';
@@ -50,6 +52,7 @@ const AppLive = Layer.mergeAll(
   StrategySelectorLive,
   ConfiguredHarnessesLive,
   LedgerFolderLive({ process: process.pid, host: hostname() }),
+  ClassifierUnavailable,
   TracingLive
 ).pipe(Layer.provideMerge(EngineFileConfigLive), Layer.provideMerge(RepositoryRootLive));
 
@@ -137,6 +140,7 @@ const engine = Command.make(
         check,
         commit,
         skipVerify,
+        classify: located.classify ?? false,
       }).pipe(Effect.provide(Layer.mergeAll(ticketSource, worktreeManager, runLog)));
     })
   )
@@ -180,6 +184,7 @@ const isExplained = (error: unknown): error is Error =>
   error instanceof QueueNotFound ||
   error instanceof ConcurrencyNotInPlace ||
   error instanceof RepositoryRootDirty ||
+  error instanceof ClassifierError ||
   error instanceof RunLogError;
 
 const describeError = (error: unknown) =>

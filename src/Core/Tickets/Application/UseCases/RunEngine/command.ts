@@ -22,4 +22,6 @@ export type RunEngineCommand = {
   readonly commit?: CommitConfig;
   // Whether the prompts tell each session to skip verify and the end-to-end run.
   readonly skipVerify?: boolean;
+  // Whether the Source is classified: the Classifier judges which tickets can run.
+  readonly classify?: boolean;
 };

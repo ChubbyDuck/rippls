@@ -1,3 +1,4 @@
+import type { Classification } from '~/Core/Tickets/Domain/Entities/Classification/entity';
 import type { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import type { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 
@@ -42,25 +43,37 @@ export const isUnattended = (ticket: Ticket): boolean => ticket.hitl === 'no';
  * What the Engine knows of other tickets: which are done, as their Source sees them
  * or as the Ledger records them, which hold a Claim in the Ledger that is not a
  * Stale Claim, which hold a Stale Claim in the Ledger, and which have an Escalation
- * in the Ledger.
+ * in the Ledger. For a classified Source, it also knows the Classification of each
+ * open ticket that has one that holds.
  */
 export type EligibilityFacts = {
   readonly done: ReadonlySet<TicketId>;
   readonly claimed: ReadonlySet<TicketId>;
   readonly stale: ReadonlySet<TicketId>;
   readonly escalated: ReadonlySet<TicketId>;
+  readonly classifications?: ReadonlyMap<TicketId, Classification>;
 };
 
 /**
+ * Whether a Ticket can run as far as its blockers and HITL go. For a classified
+ * Source, a Classification of ready stands in for Unblocked and Unattended, and a
+ * Ticket with no Classification cannot run. Otherwise the rule-based reading applies.
+ */
+const canRun = (ticket: Ticket, facts: EligibilityFacts): boolean =>
+  facts.classifications === undefined
+    ? isUnblocked(ticket, facts.done) && isUnattended(ticket)
+    : facts.classifications.get(ticket.id) === 'ready';
+
+/**
  * The one eligibility rule of the Engine: an Unblocked, Unclaimed, Unattended
- * Ticket that is not done or escalated, which the Engine may take next. A Ticket
- * Source returns every ticket in scope, done ones included, and the Ledger holds
- * the Claims and Escalations; this rule decides which of the tickets the Engine
- * may take.
+ * Ticket that is not done or escalated, which the Engine may take next. For a
+ * classified Source, a Classification of ready stands in for Unblocked and
+ * Unattended. A Ticket Source returns every ticket in scope, done ones included,
+ * and the Ledger holds the Claims, Escalations, and Classifications; this rule
+ * decides which of the tickets the Engine may take.
  */
 export const isEligible = (ticket: Ticket, facts: EligibilityFacts): boolean =>
   !isDone(ticket, facts.done) &&
   !isEscalated(ticket, facts.escalated) &&
-  isUnblocked(ticket, facts.done) &&
   isUnclaimed(ticket, facts) &&
-  isUnattended(ticket);
+  canRun(ticket, facts);

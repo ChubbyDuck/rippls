@@ -8,6 +8,7 @@ import { formatTicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties
 import { TicketNotFound } from '~/Core/Tickets/Domain/Exceptions/TicketNotFound';
 import type { TicketQuery } from '~/Core/Tickets/Domain/Queries/TicketQuery';
 import { TicketSource } from '~/Core/Tickets/Ports/TicketSource';
+import { ClassifierUnavailable } from '~/Infrastructure/Tickets/Classifier/unavailable';
 import { makeLedgerMemory } from '~/Infrastructure/Tickets/Ledger/memory';
 
 import { ticketStream } from './ticketStream';
@@ -91,7 +92,7 @@ test('ticketStream hides empty polls, retries each 10 seconds, and emits availab
         TicketSource,
         scriptedSource(() => responses[reads++])
       ),
-      Effect.provide(Layer.merge(makeLedgerMemory().layer, TestClock.layer()))
+      Effect.provide(Layer.mergeAll(makeLedgerMemory().layer, ClassifierUnavailable, TestClock.layer()))
     )
   );
 });
@@ -121,7 +122,7 @@ test('ticketStream retries empty polls at the given pollInterval', async () => {
           return reads === 2 ? sampleTicket(1) : undefined;
         })
       ),
-      Effect.provide(Layer.merge(makeLedgerMemory().layer, TestClock.layer()))
+      Effect.provide(Layer.mergeAll(makeLedgerMemory().layer, ClassifierUnavailable, TestClock.layer()))
     )
   );
 });
@@ -149,7 +150,7 @@ test('ticketStream waits for downstream demand before reading another ticket', a
         TicketSource,
         scriptedSource(() => sampleTicket(++reads))
       ),
-      Effect.provide(Layer.merge(makeLedgerMemory().layer, TestClock.layer()))
+      Effect.provide(Layer.mergeAll(makeLedgerMemory().layer, ClassifierUnavailable, TestClock.layer()))
     )
   );
 });

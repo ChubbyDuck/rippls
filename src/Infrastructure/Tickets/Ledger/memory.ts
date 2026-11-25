@@ -2,6 +2,7 @@ import { Effect, Layer } from 'effect';
 
 import type { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
 import { Claim } from '~/Core/Tickets/Domain/Entities/Claim/entity';
+import type { ClassificationRecord } from '~/Core/Tickets/Domain/Entities/Classification/entity';
 import { Escalation } from '~/Core/Tickets/Domain/Entities/Escalation/entity';
 import type { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import { LedgerError } from '~/Core/Tickets/Domain/Exceptions/LedgerError';
@@ -15,7 +16,7 @@ import { type ClaimHolder, isStaleFor } from './holder';
  * and Escalations, so several Engines can run against one Ledger. The processes
  * in `running` run on the holder's host; the holder's own process is one of them.
  * A cleared Escalation moves to `cleared`, which keeps its attempt count. `done`
- * holds the tickets recorded as done.
+ * holds the tickets recorded as done, and `classifications` the Classifications.
  */
 export const makeLedgerMemory = (holder: ClaimHolder = { process: 1, host: 'memory' }) => {
   const claims = new Map<TicketId, Claim>();
@@ -23,6 +24,7 @@ export const makeLedgerMemory = (holder: ClaimHolder = { process: 1, host: 'memo
   const escalated = new Map<TicketId, Escalation>();
   const cleared = new Map<TicketId, Escalation>();
   const done = new Set<TicketId>();
+  const classifications = new Map<TicketId, ClassificationRecord>();
   const claimOf = (ticket: TicketId, engine: EngineId) =>
     Claim.make({ ticket, engine, process: holder.process, host: holder.host });
   const pick = <A>(records: ReadonlyMap<TicketId, A>, tickets: readonly TicketId[]): ReadonlyMap<TicketId, A> =>
@@ -90,6 +92,20 @@ export const makeLedgerMemory = (holder: ClaimHolder = { process: 1, host: 'memo
         done.add(ticket);
       }),
     done: (tickets) => Effect.sync(() => new Set(tickets.filter((ticket) => done.has(ticket)))),
+    recordClassification: (record) =>
+      Effect.sync(() => {
+        classifications.set(record.ticket, record);
+      }),
+    classifications: (tickets) => Effect.sync(() => pick(classifications, tickets)),
+    pruneClassifications: (open) =>
+      Effect.sync(() => {
+        const kept = new Set(open);
+        for (const ticket of [...classifications.keys()]) {
+          if (!kept.has(ticket)) {
+            classifications.delete(ticket);
+          }
+        }
+      }),
   });
-  return { layer, claims, running, escalated, cleared, done };
+  return { layer, claims, running, escalated, cleared, done, classifications };
 };

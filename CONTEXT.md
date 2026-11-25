@@ -32,9 +32,11 @@ _Avoid_: Agent, Harness
 ## Tickets
 
 **Ticket**:
-A uniform unit of work with a source-scoped identity, Title, Ticket Kind, HITL, body,
-blocking relations, and an optional Project. It needs only an identity and text: the
-rest are hints with fallbacks. It stores no Ticket Status; its Ticket Status is derived.
+A uniform unit of work with a source-scoped identity, a name, Title, Ticket Kind, HITL,
+body, blocking relations, and an optional Project, and the full text its Source read:
+for a folder ticket, the whole file, under its path below the tickets folder as its
+name. It needs only an identity and text: the rest are hints with fallbacks. It stores
+no Ticket Status; its Ticket Status is derived.
 _Avoid_: Issue, task (the noun), job
 
 **Ticket Kind**:

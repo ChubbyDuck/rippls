@@ -607,6 +607,8 @@ test('the folder Source reads a front matter ticket, a ticket in the standard te
       kind: 'implementation',
       hitl: 'no',
       body: 'Add `GET /health`.\n',
+      name: '1-add-health.md',
+      text: currentTicket,
     }),
     Ticket.create({
       id: folderId(2),
@@ -615,6 +617,7 @@ test('the folder Source reads a front matter ticket, a ticket in the standard te
       hitl: 'no',
       blockedBy: [folderId(1)],
       body: standardTemplate,
+      name: '02-document-health.md',
     }),
     Ticket.create({
       id: folderId(3),
@@ -622,6 +625,7 @@ test('the folder Source reads a front matter ticket, a ticket in the standard te
       kind: 'implementation',
       hitl: 'yes',
       body: bareNote,
+      name: '3-rename-client.md',
     }),
   ]);
 });
@@ -1005,6 +1009,22 @@ test('a ticket in the done/ of its feature folder is done, with the identity it 
     [featureId('auth', 1), true],
   ]);
   expect(isUnblocked(tickets.get(featureId('auth', 2))!, doneInSourceIds([...tickets.values()]))).toBe(true);
+});
+
+test('a ticket carries the whole file, front matter included, as its text, and its path below the tickets folder as its name', async () => {
+  const withFrontMatter = `${frontMatter({ kind: 'task', hitl: 'no' })}\n# Login\n\nThe body.\n`;
+  const tickets = await readAll([
+    ['auth/01-login.md', withFrontMatter],
+    ['auth/done/02-logout.md', '# Logout\n'],
+    ['03-root.md', '# Root\n'],
+  ]);
+
+  expect([...tickets.values()].map((ticket) => [ticket.id, ticket.name, ticket.text])).toEqual([
+    [folderId(3), '03-root.md', '# Root\n'],
+    [featureId('auth', 1), 'auth/01-login.md', withFrontMatter],
+    [featureId('auth', 2), 'auth/done/02-logout.md', '# Logout\n'],
+  ]);
+  expect(tickets.get(featureId('auth', 1))?.body).toBe('# Login\n\nThe body.\n');
 });
 
 test('the first folder below the tickets folder is the Project of a ticket that names none, and a stated Project wins', async () => {

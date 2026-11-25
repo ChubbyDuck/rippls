@@ -1,5 +1,5 @@
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { Deferred, Effect, FileSystem, Layer, Path, PlatformError, Result, Schema } from 'effect';
+import { DateTime, Deferred, Effect, FileSystem, Layer, Path, PlatformError, Result, Schema } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/unstable/process';
 import { expect, test } from 'vitest';
 
@@ -7,6 +7,11 @@ import { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
 import { RunnerId } from '~/Core/Shared/Domain/Properties/RunnerId';
 import { RepositoryRoot } from '~/Core/Shared/Domain/RepositoryRoot';
 import { Claim } from '~/Core/Tickets/Domain/Entities/Claim/entity';
+import {
+  type Classification,
+  type ClassificationBasis,
+  ClassificationRecord,
+} from '~/Core/Tickets/Domain/Entities/Classification/entity';
 import { Escalation } from '~/Core/Tickets/Domain/Entities/Escalation/entity';
 import { formatTicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import { LedgerError } from '~/Core/Tickets/Domain/Exceptions/LedgerError';
@@ -515,6 +520,146 @@ test('a replace that a running process has not finished keeps the Stale Claim, a
 
   expect(wonMeanwhile).toBe(false);
   expect(held).toEqual(stale);
+});
+
+const classifiedAt = DateTime.makeUnsafe('2026-11-25T12:00:00.000Z');
+const basis: ClassificationBasis = { textHash: 'text-1', doneHash: 'done-1', fingerprint: 'classifier-1' };
+
+const classificationOf = (value: number, classification: Classification, reason = `ticket ${value} is ${classification}`) =>
+  ClassificationRecord.make({
+    ticket: ticket(value),
+    classification,
+    reason,
+    textHash: basis.textHash,
+    doneHash: classification === 'blocked' ? basis.doneHash : undefined,
+    fingerprint: basis.fingerprint,
+    classifiedAt,
+  });
+
+test('a Classification is kept by the identity of its ticket, and a later one of the ticket replaces it', async () => {
+  const { before, after } = await run(
+    Effect.gen(function* () {
+      const dir = yield* gitCommonDir;
+      return yield* inLedger(
+        dir,
+        Effect.gen(function* () {
+          const ledger = yield* Ledger;
+          yield* ledger.recordClassification(classificationOf(1, 'hitl'));
+          yield* ledger.recordClassification(classificationOf(2, 'ready'));
+          const before = yield* ledger.classifications([ticket(1), ticket(2), ticket(3)]);
+          yield* ledger.recordClassification(classificationOf(1, 'ready', 'the HITL mark is gone'));
+          return { before, after: yield* ledger.classifications([ticket(1), ticket(2)]) };
+        })
+      );
+    })
+  );
+
+  expect([...before.entries()]).toEqual([
+    [ticket(1), classificationOf(1, 'hitl')],
+    [ticket(2), classificationOf(2, 'ready')],
+  ]);
+  expect(after.get(ticket(1))).toEqual(classificationOf(1, 'ready', 'the HITL mark is gone'));
+  expect(after.get(ticket(2))).toEqual(classificationOf(2, 'ready'));
+});
+
+test('a Classification read back stops holding after a change of the text hash or the fingerprint, and a blocked one after a change of the done-set hash too', async () => {
+  const read = await run(
+    Effect.gen(function* () {
+      const dir = yield* gitCommonDir;
+      return yield* inLedger(
+        dir,
+        Effect.gen(function* () {
+          const ledger = yield* Ledger;
+          yield* ledger.recordClassification(classificationOf(1, 'ready'));
+          yield* ledger.recordClassification(classificationOf(2, 'blocked'));
+          return yield* ledger.classifications([ticket(1), ticket(2)]);
+        })
+      );
+    })
+  );
+  const ready = read.get(ticket(1))!;
+  const blocked = read.get(ticket(2))!;
+  const holding = (current: ClassificationBasis) => [ready.holds(current), blocked.holds(current)];
+
+  expect(holding(basis)).toEqual([true, true]);
+  expect(holding({ ...basis, textHash: 'text-2' })).toEqual([false, false]);
+  expect(holding({ ...basis, fingerprint: 'classifier-2' })).toEqual([false, false]);
+  expect(holding({ ...basis, doneHash: 'done-2' })).toEqual([true, false]);
+});
+
+test('the Classifications of tickets that are no longer open are dropped', async () => {
+  const kept = await run(
+    Effect.gen(function* () {
+      const dir = yield* gitCommonDir;
+      return yield* inLedger(
+        dir,
+        Effect.gen(function* () {
+          const ledger = yield* Ledger;
+          yield* Effect.forEach([1, 2, 3], (value) => ledger.recordClassification(classificationOf(value, 'ready')));
+          yield* ledger.pruneClassifications([ticket(1), ticket(3), ticket(4)]);
+          return yield* ledger.classifications([ticket(1), ticket(2), ticket(3), ticket(4)]);
+        })
+      );
+    })
+  );
+
+  expect([...kept.keys()]).toEqual([ticket(1), ticket(3)]);
+});
+
+test('dropping Classifications with none recorded does nothing', async () => {
+  const kept = await run(
+    Effect.gen(function* () {
+      const dir = yield* gitCommonDir;
+      return yield* inLedger(
+        dir,
+        Ledger.pipe(
+          Effect.tap((ledger) => ledger.pruneClassifications([])),
+          Effect.flatMap((ledger) => ledger.classifications([ticket(1)]))
+        )
+      );
+    })
+  );
+
+  expect(kept.size).toBe(0);
+});
+
+test('deleting the Classifications folder leaves Claims, Escalations, and done as they were', async () => {
+  const { before, after } = await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* gitCommonDir;
+      return yield* inLedger(
+        dir,
+        Effect.gen(function* () {
+          const ledger = yield* Ledger;
+          const tickets = [ticket(1), ticket(2), ticket(3)];
+          const facts = Effect.all({
+            claims: ledger.read(tickets),
+            escalations: ledger.escalations(tickets),
+            done: ledger.done(tickets),
+            classifications: ledger.classifications(tickets),
+          });
+          yield* ledger.claim(ticket(1), first);
+          yield* ledger.escalate(ticket(2), { reason: 'failed strategy step 1' });
+          yield* ledger.recordDone(ticket(3));
+          yield* Effect.forEach([1, 2], (value) => ledger.recordClassification(classificationOf(value, 'ready')));
+          const before = yield* facts;
+          yield* fs.remove(path.join(dir, 'rippls', 'ledger', 'classifications'), { recursive: true });
+          return { before, after: yield* facts };
+        })
+      );
+    })
+  );
+
+  expect(before.classifications.size).toBe(2);
+  expect(after.classifications.size).toBe(0);
+  expect(after.claims).toEqual(before.claims);
+  expect(after.escalations).toEqual(before.escalations);
+  expect(after.done).toEqual(before.done);
+  expect([...after.claims.keys(), ...after.escalations.keys(), ...after.done]).toEqual(
+    [ticket(1), ticket(2), ticket(3)]
+  );
 });
 
 const git = (dir: string, args: string[]) =>

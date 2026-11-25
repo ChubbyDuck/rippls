@@ -15,6 +15,16 @@ export class Ticket extends Schema.Class<Ticket>('Ticket')({
   hitl: Hitl,
   blockedBy: Schema.Array(TicketId),
   body: Schema.String,
+  /**
+   * The ticket's name in its Source, which the Classifier reads: for a folder
+   * ticket, its path below the tickets folder. Its identity unless the Source gives one.
+   */
+  name: Schema.NonEmptyString,
+  /**
+   * The full text its Source read, which the Classifier judges: for a folder
+   * ticket, the whole file, front matter included. Its body unless the Source gives one.
+   */
+  text: Schema.String,
   /** Whether its Source sees the ticket as done: in `done/`, or completed on Linear. */
   doneInSource: Schema.Boolean,
   /**
@@ -35,13 +45,16 @@ export class Ticket extends Schema.Class<Ticket>('Ticket')({
 
 /**
  * What a Source read from a ticket. A Ticket needs only its identity, Title, and
- * body; everything else is a hint with a fallback. A Source derives the Title from
+ * body; everything else is a hint with a fallback. Its name falls back to its
+ * identity, and its text to its body. A Source derives the Title from
  * what it has, so it is always present.
  */
 export const TicketHints = Schema.Struct({
   id: TicketId,
   title: Title,
   body: Schema.String,
+  name: Schema.optional(Schema.NonEmptyString),
+  text: Schema.optional(Schema.String),
   project: Schema.optional(Project),
   blockedBy: Schema.optional(Schema.Array(TicketId)),
   kind: Schema.optional(TicketKind),
@@ -85,6 +98,8 @@ export const ticketFromHints = (hints: TicketHints, fallbacks: TicketFallbacks):
     hitl: hitlFromHints(hints, fallbacks.hitl),
     blockedBy: hints.blockedBy ?? [],
     body: hints.body,
+    name: hints.name ?? hints.id,
+    text: hints.text ?? hints.body,
     doneInSource: hints.doneInSource ?? false,
     claimedInSource: hints.claimedInSource ?? false,
   });

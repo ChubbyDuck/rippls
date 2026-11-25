@@ -976,8 +976,16 @@ source: {
   ticketsDir: '.agents/tickets',
   // Optional; the HITL of a ticket that states none. Default: 'yes'.
   defaultHitl: 'no',
+  // Optional; whether the Classifier judges which tickets can run. Default: false.
+  classify: false,
 },
 ```
+
+With `classify` on, a Classification of ready
+([ADR 0006](docs/adr/0006-classifier-judges-eligibility.md)) stands in for the blockers
+and HITL that a ticket states. Rippls has no Classifier adapter yet, so a Drain with
+`classify` on halts at the first ticket it would judge, and a Watch logs it and tries
+again at the next poll. Leave it off.
 
 
 ### File naming
@@ -1168,6 +1176,8 @@ export const engineFileConfig = {
     teamId: 'your-team-id',
     // Optional; defaults to LINEAR_API_KEY.
     apiKeyEnv: 'LINEAR_API_KEY',
+    // Optional; whether the Classifier judges which tickets can run. Default: false.
+    classify: false,
   },
 };
 ```

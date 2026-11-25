@@ -5,6 +5,7 @@ import { RepositoryRoot } from '~/Core/Shared/Domain/RepositoryRoot';
 import type { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
 import type { RunnerId } from '~/Core/Shared/Domain/Properties/RunnerId';
 import { Claim } from '~/Core/Tickets/Domain/Entities/Claim/entity';
+import { ClassificationRecord } from '~/Core/Tickets/Domain/Entities/Classification/entity';
 import { Escalation, type EscalationCause } from '~/Core/Tickets/Domain/Entities/Escalation/entity';
 import { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import { LedgerError } from '~/Core/Tickets/Domain/Exceptions/LedgerError';
@@ -21,6 +22,9 @@ const decodeClaim = Schema.decodeUnknownOption(ClaimJson);
 const EscalationJson = Schema.fromJsonString(Escalation);
 const encodeEscalation = Schema.encodeSync(EscalationJson);
 const decodeEscalation = Schema.decodeUnknownOption(EscalationJson);
+const ClassificationJson = Schema.fromJsonString(ClassificationRecord);
+const encodeClassification = Schema.encodeSync(ClassificationJson);
+const decodeClassification = Schema.decodeUnknownOption(ClassificationJson);
 const encodeDone = Schema.encodeSync(Schema.fromJsonString(Schema.Struct({ ticket: TicketId })));
 const isReason = (tag: PlatformError.SystemErrorTag) => (error: PlatformError.PlatformError) =>
   error.reason._tag === tag;
@@ -47,7 +51,8 @@ const processRuns = (pid: number): Effect.Effect<boolean> =>
  * Escalation moves to the `cleared` folder, which keeps its attempt count. A done
  * ticket has a record in the `done` folder. The `replacing` folder has a folder per
  * ticket, which holds the new Claim of the one caller that is replacing its Stale
- * Claim.
+ * Claim. The `classifications` folder holds the Classifications, apart from every
+ * other record, so deleting it costs only Classifier calls.
  */
 export const ledgerFolder = (gitCommonDir: string, holder: ClaimHolder) =>
   Layer.effect(
@@ -60,11 +65,13 @@ export const ledgerFolder = (gitCommonDir: string, holder: ClaimHolder) =>
       const clearedDir = path.join(dir, 'cleared');
       const doneDir = path.join(dir, 'done');
       const replacingDir = path.join(dir, 'replacing');
+      const classificationsDir = path.join(dir, 'classifications');
       const fileName = (ticket: TicketId) => `${encodeURIComponent(ticket)}${RECORD_SUFFIX}`;
       const recordOf = (ticket: TicketId) => path.join(dir, fileName(ticket));
       const escalationOf = (ticket: TicketId) => path.join(escalationsDir, fileName(ticket));
       const clearedOf = (ticket: TicketId) => path.join(clearedDir, fileName(ticket));
       const doneOf = (ticket: TicketId) => path.join(doneDir, fileName(ticket));
+      const classificationOf = (ticket: TicketId) => path.join(classificationsDir, fileName(ticket));
       const replacingOf = (ticket: TicketId) => path.join(replacingDir, encodeURIComponent(ticket));
       const claimOf = (ticket: TicketId, engine: EngineId) =>
         Claim.make({ ticket, engine, process: holder.process, host: holder.host });
@@ -89,6 +96,7 @@ export const ledgerFolder = (gitCommonDir: string, holder: ClaimHolder) =>
           );
       const readRecord = readWith(decodeClaim);
       const readEscalation = readWith(decodeEscalation);
+      const readClassification = readWith(decodeClassification);
 
       // The records of the given tickets, keyed by ticket. A ticket with no record is absent.
       const readMany = <A extends { readonly ticket: TicketId }>(
@@ -282,6 +290,35 @@ export const ledgerFolder = (gitCommonDir: string, holder: ClaimHolder) =>
           )
         ).pipe(Effect.map((found) => new Set(found.flat())));
 
+      // A later Classification of the ticket replaces the record in one rename.
+      const recordClassification = (record: ClassificationRecord) =>
+        Effect.gen(function* () {
+          const scratch = yield* writeScratch(encodeClassification(record));
+          yield* fs.makeDirectory(classificationsDir, { recursive: true }).pipe(
+            Effect.andThen(fs.rename(scratch, classificationOf(record.ticket))),
+            Effect.mapError(toLedgerError)
+          );
+        }).pipe(Effect.scoped);
+
+      const classifications = (tickets: readonly TicketId[]) =>
+        readMany(tickets, (ticket) => readClassification(classificationOf(ticket)));
+
+      // Every file of the folder that is not the record of an open ticket is
+      // removed, so is a file that names no ticket.
+      const pruneClassifications = (open: readonly TicketId[]) =>
+        Effect.gen(function* () {
+          const kept = new Set(open.map(fileName));
+          const files = yield* fs.readDirectory(classificationsDir).pipe(
+            Effect.catchIf(isNotFound, () => Effect.succeed<string[]>([])),
+            Effect.mapError(toLedgerError)
+          );
+          yield* Effect.forEach(
+            files.filter((file) => !kept.has(file)),
+            (file) => removeRecord(path.join(classificationsDir, file)),
+            { discard: true }
+          );
+        });
+
       return {
         claim,
         assignRunner,
@@ -295,6 +332,9 @@ export const ledgerFolder = (gitCommonDir: string, holder: ClaimHolder) =>
         escalations,
         recordDone,
         done,
+        recordClassification,
+        classifications,
+        pruneClassifications,
       };
     })
   );

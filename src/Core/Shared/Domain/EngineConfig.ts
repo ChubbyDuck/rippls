@@ -197,10 +197,14 @@ export const TicketSourceConfig = Schema.TaggedUnion({
     // The HITL of a folder ticket that states no HITL, no marker, and no Ticket
     // Kind, and no Marker. `yes` unless set; `no` suits a folder where every file is ready.
     defaultHitl: Schema.optionalKey(Hitl),
+    // Whether the Classifier judges which tickets can run (see ADR-0006). Off unless set.
+    classify: Schema.optionalKey(Schema.Boolean),
   },
   linear: {
     teamId: Schema.NonEmptyString,
     apiKeyEnv: Schema.optionalKey(Schema.NonEmptyString),
+    // Whether the Classifier judges which tickets can run (see ADR-0006). Off unless set.
+    classify: Schema.optionalKey(Schema.Boolean),
   },
 });
 

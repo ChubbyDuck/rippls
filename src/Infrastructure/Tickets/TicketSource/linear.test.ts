@@ -24,6 +24,7 @@ import {
 import { StrategySelector } from '~/Core/Tickets/Ports/StrategySelector';
 import { TicketSource } from '~/Core/Tickets/Ports/TicketSource';
 import { WorktreeManager } from '~/Core/Tickets/Ports/WorktreeManager';
+import { ClassifierUnavailable } from '~/Infrastructure/Tickets/Classifier/unavailable';
 import { makeLedgerMemory } from '~/Infrastructure/Tickets/Ledger/memory';
 import { toLinearId } from '~/Infrastructure/Tickets/LinearApi/codec';
 import { makeRunLogMemory } from '~/Infrastructure/Tickets/RunLog/memory';
@@ -688,7 +689,7 @@ test.each([
 
   expect(await statusesIn(api, ledgerOf())).toEqual([[toLinearId(uuid), 'claimed', undefined]]);
   const taken = await Effect.runPromise(
-    pollTicket(engine).pipe(Effect.provide(Layer.merge(withRepo(api), ledgerOf().layer)))
+    pollTicket(engine).pipe(Effect.provide(Layer.mergeAll(withRepo(api), ClassifierUnavailable, ledgerOf().layer)))
   );
   expect(Option.isNone(taken)).toBe(true);
   expect(api.calls).toEqual([]);
@@ -699,7 +700,7 @@ test('a started Issue whose Claim on this host is stale is Eligible, and taking 
   const ledger = ledgerWithClaim(false);
 
   expect(await statusesIn(api, ledgerWithClaim(false))).toEqual([[toLinearId(uuid), 'eligible', undefined]]);
-  const taken = await Effect.runPromise(pollTicket(engine).pipe(Effect.provide(Layer.merge(withRepo(api), ledger.layer))));
+  const taken = await Effect.runPromise(pollTicket(engine).pipe(Effect.provide(Layer.mergeAll(withRepo(api), ClassifierUnavailable, ledger.layer))));
 
   expect(Option.map(taken, (ticket) => ticket.id)).toEqual(Option.some(toLinearId(uuid)));
   expect(api.calls).toEqual([
@@ -715,7 +716,7 @@ test('a started Issue whose stale release fails keeps the new Claim, is not take
   const api = fakeLinear([issue({ stateType: 'started', assigneeId: 'viewer-1' })], { failStates: true });
   const ledger = ledgerWithClaim(false);
 
-  const taken = await Effect.runPromise(pollTicket(engine).pipe(Effect.provide(Layer.merge(withRepo(api), ledger.layer))));
+  const taken = await Effect.runPromise(pollTicket(engine).pipe(Effect.provide(Layer.mergeAll(withRepo(api), ClassifierUnavailable, ledger.layer))));
 
   expect(Option.isNone(taken)).toBe(true);
   expect(api.issues.get(uuid)?.state.type).toBe('started');
@@ -732,6 +733,7 @@ const linearEngineLayer = (
   Layer.mergeAll(
     withRepo(api),
     ledger.layer,
+    ClassifierUnavailable,
     makeRunLogMemory().layer,
     Path.layer,
     FileSystem.layerNoop({ exists: () => Effect.succeed(true), access: () => Effect.void }),
@@ -866,7 +868,7 @@ test('a poll that meets a Stale Claim on a done ticket completes its started Iss
   const ledger = ledgerWithClaim(false);
   ledger.done.add(toLinearId(uuid));
 
-  const taken = await Effect.runPromise(pollTicket(engine).pipe(Effect.provide(Layer.merge(withRepo(api), ledger.layer))));
+  const taken = await Effect.runPromise(pollTicket(engine).pipe(Effect.provide(Layer.mergeAll(withRepo(api), ClassifierUnavailable, ledger.layer))));
 
   expect(Option.isNone(taken)).toBe(true);
   expect(api.issues.get(uuid)?.state.type).toBe('completed');
@@ -886,7 +888,7 @@ test.each(['backlog', 'triage', 'canceled'])('the poll never offers an Issue in 
   const api = fakeLinear([issue({ stateType })]);
 
   const taken = await Effect.runPromise(
-    pollTicket(engine).pipe(Effect.provide(Layer.merge(withRepo(api), makeLedgerMemory().layer)))
+    pollTicket(engine).pipe(Effect.provide(Layer.mergeAll(withRepo(api), ClassifierUnavailable, makeLedgerMemory().layer)))
   );
 
   expect(Option.isNone(taken)).toBe(true);

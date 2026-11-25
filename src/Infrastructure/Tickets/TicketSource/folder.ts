@@ -298,7 +298,8 @@ const unreadableFile =
  * field or a "Blocked by" line. A `status` value is read only as a Marker;
  * `blocks`, `claimedBy`, and unknown keys are ignored. Front matter that cannot be
  * parsed, or an invalid value for a known hint, makes the file unreadable. A
- * ticket in a `done/` is done.
+ * ticket in a `done/` is done. Its name is its path below the tickets folder, and
+ * its text the whole file, front matter included.
  */
 const fileToTicket = (text: string, file: QueueFile, fallbacks: TicketFallbacks): Result.Result<Ticket, UnreadableTicket> => {
   const folder = file.folder.join('/');
@@ -311,6 +312,8 @@ const fileToTicket = (text: string, file: QueueFile, fallbacks: TicketFallbacks)
         id,
         title: emptyAsMissing(fields.title) ?? headingTitle(body) ?? filenameTitle(file.name),
         body,
+        name: pathOf(file),
+        text,
         project: emptyAsMissing(fields.project) ?? file.folder[0],
         blockedBy: namespaceIds(emptyAsMissing(fields.blockedBy), folder) ?? blockersInBody(body, folder),
         kind: emptyAsMissing(fields.kind),

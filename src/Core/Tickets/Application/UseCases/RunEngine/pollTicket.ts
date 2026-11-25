@@ -1,6 +1,7 @@
 import { Console, Effect, Option, Result } from 'effect';
 
 import type { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
+import { classifyOpenTickets } from '~/Core/Tickets/Application/Services/classifyTickets';
 import { endSaga } from '~/Core/Tickets/Application/Services/endSaga';
 import { readTicketScope } from '~/Core/Tickets/Application/Services/ticketScope';
 import type { Claim } from '~/Core/Tickets/Domain/Entities/Claim/entity';
@@ -143,16 +144,33 @@ const finishStoppedSagas = (
     { discard: true }
   );
 
+export type PollOptions<E> = {
+  readonly project?: Project;
+  // Runs once a ticket is Eligible, before any Claim; its failure stops the poll.
+  readonly beforeClaim?: Effect.Effect<void, E>;
+  // Whether the Source is classified, so the Classifier judges which tickets can run.
+  readonly classify?: boolean;
+};
+
 // The Source returns every ticket in scope in its processing order, done ones
 // included, the Ledger holds the Claims and Escalations, and the core rule picks
 // the Eligible tickets. A ticket whose only Claim is a Stale Claim is Unclaimed,
-// and the Engine replaces that Claim when it takes the ticket. The Engine claims
-// the first one it can. When a ticket is Eligible, `beforeClaim` runs first, and
-// its failure stops the poll before any Claim.
-export const pollTicket = <E = never>(engine: EngineId, project?: Project, beforeClaim: Effect.Effect<void, E> = Effect.void) =>
+// and the Engine replaces that Claim when it takes the ticket. For a classified
+// Source, the open tickets are classified first, and a Classification of ready
+// stands in for Unblocked and Unattended. The Engine claims the first one it can.
+// When a ticket is Eligible, `beforeClaim` runs first, and its failure stops the
+// poll before any Claim.
+export const pollTicket = <E = never>(
+  engine: EngineId,
+  { project, beforeClaim = Effect.void, classify = false }: PollOptions<E> = {}
+) =>
   Effect.gen(function* () {
-    const { tickets, stale, facts } = yield* readTicketScope(project);
-    yield* finishStoppedSagas(engine, tickets, stale, facts);
+    const scope = yield* readTicketScope(project);
+    const { tickets, stale } = scope;
+    yield* finishStoppedSagas(engine, tickets, stale, scope.facts);
+    const facts: EligibilityFacts = classify
+      ? { ...scope.facts, classifications: yield* classifyOpenTickets(scope, project) }
+      : scope.facts;
     const eligible = tickets.filter((ticket) => isEligible(ticket, facts));
     if (eligible.length === 0) {
       return Option.none<Ticket>();

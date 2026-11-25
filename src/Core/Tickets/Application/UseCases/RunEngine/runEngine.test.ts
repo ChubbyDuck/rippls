@@ -21,12 +21,14 @@ import { RepositoryRoot } from '~/Core/Shared/Domain/RepositoryRoot';
 import type { Harness, ModelDemand } from '~/Core/Shared/Ports/Harness';
 import { HarnessSelector } from '~/Core/Shared/Ports/HarnessSelector';
 import { Claim } from '~/Core/Tickets/Domain/Entities/Claim/entity';
+import type { Classification } from '~/Core/Tickets/Domain/Entities/Classification/entity';
 import { Escalation } from '~/Core/Tickets/Domain/Entities/Escalation/entity';
 import { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import { formatTicketId, type TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import { UnreadableTicket } from '~/Core/Tickets/Domain/Entities/UnreadableTicket/entity';
 import { Project } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Project';
 import type { TicketEvent } from '~/Core/Tickets/Domain/Events/TicketEvent';
+import { ClassifierError } from '~/Core/Tickets/Domain/Exceptions/ClassifierError';
 import { ConcurrencyNotInPlace } from '~/Core/Tickets/Domain/Exceptions/ConcurrencyNotInPlace';
 import { EngineHalted } from '~/Core/Tickets/Domain/Exceptions/EngineHalted';
 import { RepositoryRootDirty } from '~/Core/Tickets/Domain/Exceptions/RepositoryRootDirty';
@@ -39,11 +41,13 @@ import { matchesQuery, type TicketQuery } from '~/Core/Tickets/Domain/Queries/Ti
 import { renderPrompt, skipVerifyInstruction, verifyInstruction } from '~/Core/Tickets/Domain/Services/promptTemplate';
 import { WorktreeCloseError } from '~/Core/Tickets/Domain/Exceptions/WorktreeCloseError';
 import { WorktreeCommandError } from '~/Core/Tickets/Domain/Exceptions/WorktreeCommandError';
+import { Classifier, type ClassifierAnswer, type ClassifierTicket } from '~/Core/Tickets/Ports/Classifier';
 import { Ledger } from '~/Core/Tickets/Ports/Ledger';
 import { RunLog } from '~/Core/Tickets/Ports/RunLog';
 import { StrategySelector } from '~/Core/Tickets/Ports/StrategySelector';
 import { type AfterMerge, TicketSource } from '~/Core/Tickets/Ports/TicketSource';
 import { type CommandRun, type Worktree, WorktreeManager } from '~/Core/Tickets/Ports/WorktreeManager';
+import { ClassifierUnavailable } from '~/Infrastructure/Tickets/Classifier/unavailable';
 import { makeLedgerMemory } from '~/Infrastructure/Tickets/Ledger/memory';
 import { makeRunLogMemory } from '~/Infrastructure/Tickets/RunLog/memory';
 import { configuredStrategy, StrategySelectorLive } from '~/Infrastructure/Tickets/StrategySelector/configured';
@@ -76,8 +80,10 @@ const WorktreeManagerNoop = Layer.succeed(WorktreeManager, {
 });
 
 // The Engine of most tests runs with a Run Log that no Agent writes, so it prints none.
-const executeEngine = (command: RunEngineCommand) =>
-  realRunEngine(command).pipe(Effect.provide(makeRunLogMemory().layer));
+// A Source is unclassified unless a test says otherwise, so the Classifier of most
+// tests fails if the Engine ever calls it.
+const executeEngine = (command: RunEngineCommand, classifier: Layer.Layer<Classifier> = ClassifierUnavailable) =>
+  realRunEngine(command).pipe(Effect.provide(Layer.merge(makeRunLogMemory().layer, classifier)));
 
 const EngineStartupTest = Layer.mergeAll(
   Path.layer,
@@ -86,11 +92,16 @@ const EngineStartupTest = Layer.mergeAll(
     access: () => Effect.void,
   }),
   Layer.succeed(RepositoryRoot, '/repo'),
-  WorktreeManagerNoop
+  WorktreeManagerNoop,
+  ClassifierUnavailable
 );
 
-const runEngine = (command: RunEngineCommand = {}, ledger = makeLedgerMemory()) =>
-  executeEngine(command).pipe(Random.withSeed('test'), Effect.provide(Layer.merge(EngineStartupTest, ledger.layer)));
+const runEngine = (
+  command: RunEngineCommand = {},
+  ledger = makeLedgerMemory(),
+  classifier: Layer.Layer<Classifier> = ClassifierUnavailable
+) =>
+  executeEngine(command, classifier).pipe(Random.withSeed('test'), Effect.provide(Layer.merge(EngineStartupTest, ledger.layer)));
 const engineId = Effect.runSync(createEngine.pipe(Random.withSeed('test'))).id;
 
 const project = Schema.decodeSync(Project)('0003-sandboxed-local-ticket-loop.md');
@@ -191,6 +202,8 @@ const seenAsDone = (ticket: Ticket) =>
     hitl: ticket.hitl,
     blockedBy: ticket.blockedBy,
     body: ticket.body,
+    name: ticket.name,
+    text: ticket.text,
     doneInSource: true,
     claimedInSource: false,
   });
@@ -3708,4 +3721,218 @@ test('runEngine escalates with base commit failure, and runs no Agent, when it c
   expect(messages).toContain(`Ticket ${id(1)} -- implementation could not read the commit HEAD names in its Workspace`);
   expect(ledger.escalated.get(id(1))).toEqual(Escalation.make({ ticket: id(1), reason: 'base commit failure', attempts: 1 }));
   expect(sessions).toEqual([]);
+});
+
+// A fake Classifier that gives each ticket sent the Classification its text names
+// (`hitl` or `blocked`), and ready otherwise. It records the names of the tickets
+// and of the done tickets of every call. `answer` replaces its answer, and a call
+// fails while `failures` is above zero.
+type ClassifierCall = { readonly open: readonly string[]; readonly done: readonly string[] };
+
+const classificationOfText = (text: string): Classification =>
+  text.includes('hitl') ? 'hitl' : text.includes('blocked') ? 'blocked' : 'ready';
+
+const fakeClassifier = (
+  options: {
+    readonly fingerprint?: string;
+    readonly failures?: number;
+    readonly answer?: (open: readonly ClassifierTicket[]) => readonly ClassifierAnswer[];
+  } = {}
+) => {
+  const calls: ClassifierCall[] = [];
+  let failures = options.failures ?? 0;
+  const judge = (open: readonly ClassifierTicket[]): readonly ClassifierAnswer[] =>
+    open.map(({ name, text }) => ({ name, classification: classificationOfText(text), reason: `${name} is judged` }));
+  const layer = Layer.succeed(Classifier, {
+    fingerprint: options.fingerprint ?? 'fake-classifier-1',
+    classify: (open, done) =>
+      Effect.suspend(() => {
+        calls.push({ open: open.map((ticket) => ticket.name), done: [...done] });
+        if (failures > 0) {
+          failures -= 1;
+          return Effect.fail(new ClassifierError({ reason: 'the Model did not answer' }));
+        }
+        return Effect.succeed((options.answer ?? judge)(open));
+      }),
+  });
+  return { layer, calls };
+};
+
+// A ticket whose text the fake Classifier reads. The rule-based reading would take
+// each one: HITL no, and no blockers.
+const textTicket = (value: number, text: string) => Ticket.create({ ...sampleFields(value), name: `0${value}-ticket.md`, text });
+
+test('runEngine with a classified Source runs only a ticket classified ready, and holds the HITL and the blocked ones', async () => {
+  const ran: Ticket[] = [];
+  const ready = textTicket(3, 'ready work');
+  // A Classification of ready stands in for the HITL that the ticket states.
+  const statedHitl = Ticket.create({ ...sampleFields(4), hitl: 'yes', name: '04-ticket.md', text: 'ready work' });
+  const source = fakeSource([textTicket(1, 'needs a hitl decision'), textTicket(2, 'blocked by 9'), ready, statedHitl]);
+  const classifier = fakeClassifier();
+  const ledger = makeLedgerMemory();
+  const layer = Layer.mergeAll(source.layer, HarnessSelectorNoop, capturingImplementation(ran), TestClock.layer());
+
+  await Effect.runPromise(runEngine({ project, classify: true }, ledger, classifier.layer).pipe(Effect.provide(layer)));
+
+  expect(ran.map((ticket) => ticket.id)).toEqual([id(3), id(4)]);
+  expect(source.doneReported).toEqual([id(3), id(4)]);
+  expect(ledger.claims.size).toBe(0);
+  expect(classifier.calls[0]).toEqual({
+    open: ['01-ticket.md', '02-ticket.md', '03-ticket.md', '04-ticket.md'],
+    done: [],
+  });
+});
+
+test('runEngine sends a ticket to the Classifier again only when its text, the done set of a blocked one, or the fingerprint changes', async () => {
+  const ledger = makeLedgerMemory();
+  const hitl = textTicket(1, 'needs a hitl decision');
+  const blocked = textTicket(2, 'blocked by 3');
+  const blocker = textTicket(3, 'the blocker needs a hitl hand');
+  const source = fakeSource([hitl, blocked, blocker]);
+  const layer = Layer.mergeAll(source.layer, HarnessSelectorNoop, StrategySelectorNoop, TestClock.layer());
+  const drain = (classifier: ReturnType<typeof fakeClassifier>) =>
+    Effect.runPromise(runEngine({ classify: true }, ledger, classifier.layer).pipe(Effect.provide(layer)));
+  const classifier = fakeClassifier();
+
+  await drain(classifier);
+  // Unchanged, so every Classification comes from the Ledger.
+  await drain(classifier);
+  // An edited ticket is sent again, alone.
+  source.add(textTicket(1, 'still needs a hitl decision, edited'));
+  await drain(classifier);
+  // Once another ticket is done, only the blocked ticket is sent again, with the done ticket's name.
+  source.add(seenAsDone(Ticket.create({ ...sampleFields(3), name: 'done/03-ticket.md', text: blocker.text })));
+  await drain(classifier);
+  // A Classifier with another fingerprint judges every open ticket again.
+  const changed = fakeClassifier({ fingerprint: 'fake-classifier-2' });
+  await drain(changed);
+
+  expect(classifier.calls).toEqual([
+    { open: ['01-ticket.md', '02-ticket.md', '03-ticket.md'], done: [] },
+    { open: ['01-ticket.md'], done: [] },
+    { open: ['02-ticket.md'], done: ['done/03-ticket.md'] },
+  ]);
+  expect(changed.calls).toEqual([{ open: ['01-ticket.md', '02-ticket.md'], done: ['done/03-ticket.md'] }]);
+  // The Classification of the ticket that is done is dropped.
+  expect([...ledger.classifications.keys()].toSorted()).toEqual([id(1), id(2)]);
+});
+
+test('runEngine prints how many tickets the Classifier judged and how many Classifications came from the Ledger', async () => {
+  const messages: string[] = [];
+  const ledger = makeLedgerMemory();
+  const source = fakeSource([textTicket(1, 'needs a hitl decision'), textTicket(2, 'blocked by 9')]);
+  const classifier = fakeClassifier();
+  const layer = Layer.mergeAll(
+    source.layer,
+    HarnessSelectorNoop,
+    StrategySelectorNoop,
+    TestClock.layer(),
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+  const drain = () =>
+    Effect.runPromise(runEngine({ project, classify: true }, ledger, classifier.layer).pipe(Effect.provide(layer)));
+
+  await drain();
+  source.add(textTicket(2, 'blocked by 9, edited'));
+  await drain();
+
+  expect(messages.filter((message) => message.startsWith('Classifications:'))).toEqual([
+    'Classifications: 2 judged, 0 from the Ledger',
+    'Classifications: 1 judged, 1 from the Ledger',
+  ]);
+});
+
+test.each([
+  ['fails', fakeClassifier({ failures: 1 }), 'The Classifier failed: the Model did not answer'],
+  [
+    'leaves out a ticket',
+    fakeClassifier({ answer: () => [{ name: '01-ticket.md', classification: 'ready', reason: 'ok' }] }),
+    'The Classifier failed: it gave no Classification for 02-ticket.md',
+  ],
+  [
+    'repeats a ticket',
+    fakeClassifier({
+      answer: () => [
+        { name: '01-ticket.md', classification: 'ready', reason: 'ok' },
+        { name: '01-ticket.md', classification: 'hitl', reason: 'ok' },
+        { name: '02-ticket.md', classification: 'ready', reason: 'ok' },
+      ],
+    }),
+    'The Classifier failed: it classified 01-ticket.md more than once',
+  ],
+  [
+    'names a ticket that was not sent',
+    fakeClassifier({
+      answer: () => [
+        { name: '01-ticket.md', classification: 'ready', reason: 'ok' },
+        { name: '02-ticket.md', classification: 'ready', reason: 'ok' },
+        { name: '09-ticket.md', classification: 'ready', reason: 'ok' },
+      ],
+    }),
+    'The Classifier failed: it classified a ticket that was not sent, 09-ticket.md',
+  ],
+])('runEngine in a Drain halts with the error when the Classifier %s, and takes no ticket', async (_, classifier, message) => {
+  const ran: Ticket[] = [];
+  const ledger = makeLedgerMemory();
+  const source = fakeSource([textTicket(1, 'ready work'), textTicket(2, 'ready work')]);
+  const layer = Layer.mergeAll(source.layer, HarnessSelectorNoop, capturingImplementation(ran), TestClock.layer());
+
+  const error = await Effect.runPromise(
+    runEngine({ project, classify: true }, ledger, classifier.layer).pipe(Effect.provide(layer), Effect.flip)
+  );
+
+  expect(error).toBeInstanceOf(ClassifierError);
+  expect(error.message).toBe(message);
+  expect(ran).toEqual([]);
+  expect(source.reports).toEqual([]);
+  expect(ledger.classifications.size).toBe(0);
+});
+
+test('runEngine in a Watch logs a Classifier failure, and takes the ticket on a later poll', async () => {
+  const ran: Ticket[] = [];
+  const messages: string[] = [];
+  const classifier = fakeClassifier({ failures: 1 });
+  const source = fakeSource([textTicket(1, 'ready work')]);
+  const layer = Layer.mergeAll(
+    source.layer,
+    HarnessSelectorNoop,
+    capturingImplementation(ran),
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* runEngine({ project, watch: true, classify: true }, makeLedgerMemory(), classifier.layer).pipe(
+        Effect.provide(layer),
+        Effect.forkChild({ startImmediately: true })
+      );
+      yield* TestClock.adjust('0 millis');
+      expect(ran).toEqual([]);
+      expect(messages).toContain('The Classifier failed: the Model did not answer\nThe Watch takes no ticket until the next poll');
+      yield* TestClock.adjust('10 seconds');
+      expect(ran.map((ticket) => ticket.id)).toEqual([id(1)]);
+      yield* Fiber.interrupt(fiber);
+    }).pipe(Effect.provide(TestClock.layer()))
+  );
+
+  expect(classifier.calls.length).toBeGreaterThanOrEqual(2);
+});
+
+test('runEngine with classify off keeps the rule-based reading and never calls the Classifier', async () => {
+  const ran: Ticket[] = [];
+  const ledger = makeLedgerMemory();
+  const classifier = fakeClassifier();
+  // The Classifier would judge both ready; the rules hold the HITL one and the blocked one.
+  const source = fakeSource([
+    Ticket.create({ ...sampleFields(1), hitl: 'yes', text: 'ready work' }),
+    Ticket.create({ ...sampleFields(2), blockedBy: [id(9)], text: 'ready work' }),
+    textTicket(3, 'needs a hitl decision'),
+  ]);
+  const layer = Layer.mergeAll(source.layer, HarnessSelectorNoop, capturingImplementation(ran), TestClock.layer());
+
+  await Effect.runPromise(runEngine({ project }, ledger, classifier.layer).pipe(Effect.provide(layer)));
+
+  expect(ran.map((ticket) => ticket.id)).toEqual([id(3)]);
+  expect(classifier.calls).toEqual([]);
+  expect(ledger.classifications.size).toBe(0);
 });

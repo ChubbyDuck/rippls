@@ -3,6 +3,7 @@ import { Context, type Effect } from 'effect';
 import type { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
 import type { RunnerId } from '~/Core/Shared/Domain/Properties/RunnerId';
 import type { Claim } from '~/Core/Tickets/Domain/Entities/Claim/entity';
+import type { ClassificationRecord } from '~/Core/Tickets/Domain/Entities/Classification/entity';
 import type { Escalation, EscalationCause } from '~/Core/Tickets/Domain/Entities/Escalation/entity';
 import type { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import type { LedgerError } from '~/Core/Tickets/Domain/Exceptions/LedgerError';
@@ -10,7 +11,8 @@ import type { TicketAlreadyClaimed } from '~/Core/Tickets/Domain/Exceptions/Tick
 
 /**
  * The Engine's own record of Ticket Processing, keyed by ticket identity: Claims,
- * Escalations, and done. It is local for every Ticket Source.
+ * Escalations, and done, and the Classifications, which the Classifier can give
+ * again. It is local for every Ticket Source.
  */
 export class Ledger extends Context.Service<
   Ledger,
@@ -61,5 +63,16 @@ export class Ledger extends Context.Service<
     readonly recordDone: (ticket: TicketId) => Effect.Effect<void, LedgerError>;
     /** The given tickets that the Ledger records as done. */
     readonly done: (tickets: readonly TicketId[]) => Effect.Effect<ReadonlySet<TicketId>, LedgerError>;
+    /**
+     * Records the Classification of its ticket, in place of the one recorded
+     * before. Classifications live apart from Claims, Escalations, and done.
+     */
+    readonly recordClassification: (record: ClassificationRecord) => Effect.Effect<void, LedgerError>;
+    /** The Classifications recorded for the given tickets. A ticket with none is absent. */
+    readonly classifications: (
+      tickets: readonly TicketId[]
+    ) => Effect.Effect<ReadonlyMap<TicketId, ClassificationRecord>, LedgerError>;
+    /** Drops the Classification of every ticket that is not among the open tickets. */
+    readonly pruneClassifications: (open: readonly TicketId[]) => Effect.Effect<void, LedgerError>;
   }
 >()('rippls/Core/Tickets/Ports/Ledger') {}
