@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 
-import type { ClassificationRecord } from '~/Core/Tickets/Domain/Entities/Classification/entity';
+import type { Classification, ClassificationRecord } from '~/Core/Tickets/Domain/Entities/Classification/entity';
 import type { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import type { Project } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Project';
 import type { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
@@ -28,8 +28,14 @@ const wholeSource = ({ tickets, facts }: TicketScope, project?: Project) =>
     return { tickets: every, done: new Set([...facts.done, ...doneInLedger]) };
   });
 
-/** An open ticket in scope whose Classification no longer holds, with the hash of its text. */
-export type Unjudged = { readonly ticket: Ticket; readonly textHash: string };
+/** An open ticket in scope with no Classification that holds, with the hash of its text. */
+export type UnclassifiedTicket = { readonly ticket: Ticket; readonly textHash: string };
+
+/** The Classification of each ticket, out of its record. */
+export const classificationsOf = (
+  records: ReadonlyMap<TicketId, ClassificationRecord>
+): ReadonlyMap<TicketId, Classification> =>
+  new Map([...records].map(([ticket, record]) => [ticket, record.classification]));
 
 /**
  * The Classifications of the open tickets in scope that the Ledger holds, for a
@@ -49,20 +55,20 @@ export const readClassifications = (scope: TicketScope, project?: Project) =>
     const doneHash = doneHashOf(doneNames);
     const recorded = yield* ledger.classifications(open.map((ticket) => ticket.id));
     const holding = new Map<TicketId, ClassificationRecord>();
-    const unjudged: Unjudged[] = [];
+    const unclassified: UnclassifiedTicket[] = [];
     for (const ticket of open) {
       const textHash = textHashOf(ticket.text);
       const record = recorded.get(ticket.id);
       if (record?.holds({ textHash, doneHash, fingerprint }) === true) {
         holding.set(ticket.id, record);
       } else {
-        unjudged.push({ ticket, textHash });
+        unclassified.push({ ticket, textHash });
       }
     }
     const openInSource = whole.tickets.filter((ticket) => !isDone(ticket, whole.done)).map((ticket) => ticket.id);
     return {
       holding: holding as ReadonlyMap<TicketId, ClassificationRecord>,
-      unjudged: unjudged as readonly Unjudged[],
+      unclassified: unclassified as readonly UnclassifiedTicket[],
       doneNames,
       doneHash,
       openInSource,

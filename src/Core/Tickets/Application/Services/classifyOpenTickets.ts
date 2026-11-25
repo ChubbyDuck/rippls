@@ -11,7 +11,7 @@ import { ClassifierError } from '~/Core/Tickets/Domain/Exceptions/ClassifierErro
 import { Classifier, type ClassifierAnswer } from '~/Core/Tickets/Ports/Classifier';
 import { Ledger } from '~/Core/Tickets/Ports/Ledger';
 
-import { readClassifications } from './readClassifications';
+import { classificationsOf, readClassifications } from './readClassifications';
 import type { TicketScope } from './ticketScope';
 
 // The Classifier's answer keyed by the name of each ticket sent, when it holds
@@ -38,7 +38,7 @@ const answerByName = (sent: readonly Ticket[], answer: readonly ClassifierAnswer
 /**
  * The Classification of each open ticket in scope, for a classified Source. The
  * Classifications that still hold come from the Ledger; only the open tickets
- * whose Classification no longer holds go to the Classifier, in processing order,
+ * with no Classification that holds go to the Classifier, in processing order,
  * with the names of the done tickets of the whole Source, and their new
  * Classifications are recorded. The records of tickets of the Source that are no
  * longer open are then dropped. How many tickets were judged and how many came
@@ -48,13 +48,11 @@ export const classifyOpenTickets = (scope: TicketScope, project?: Project) =>
   Effect.gen(function* () {
     const classifier = yield* Classifier;
     const ledger = yield* Ledger;
-    const { holding, unjudged: toJudge, doneNames, doneHash, openInSource } = yield* readClassifications(scope, project);
-    const classifications = new Map<TicketId, Classification>(
-      [...holding].map(([ticket, record]) => [ticket, record.classification])
-    );
+    const { holding, unclassified, doneNames, doneHash, openInSource } = yield* readClassifications(scope, project);
+    const classifications = new Map(classificationsOf(holding));
     const fromLedger = classifications.size;
-    if (toJudge.length > 0) {
-      const sent = toJudge.map(({ ticket }) => ticket);
+    if (unclassified.length > 0) {
+      const sent = unclassified.map(({ ticket }) => ticket);
       const answer = yield* classifier.classify(
         sent.map(({ name, text }) => ({ name, text })),
         doneNames
@@ -62,7 +60,7 @@ export const classifyOpenTickets = (scope: TicketScope, project?: Project) =>
       const byName = yield* answerByName(sent, answer);
       const classifiedAt = yield* DateTime.now;
       yield* Effect.forEach(
-        toJudge,
+        unclassified,
         ({ ticket, textHash }) => {
           const { classification, reason } = byName.get(ticket.name)!;
           classifications.set(ticket.id, classification);
@@ -82,6 +80,6 @@ export const classifyOpenTickets = (scope: TicketScope, project?: Project) =>
       );
     }
     yield* ledger.pruneClassifications(openInSource);
-    yield* Console.log(`Classifications: ${toJudge.length} judged, ${fromLedger} from the Ledger`);
+    yield* Console.log(`Classifications: ${unclassified.length} judged, ${fromLedger} from the Ledger`);
     return classifications as ReadonlyMap<TicketId, Classification>;
   });

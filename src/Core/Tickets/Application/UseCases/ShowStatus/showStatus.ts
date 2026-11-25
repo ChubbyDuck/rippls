@@ -1,7 +1,7 @@
 import { Console, Effect } from 'effect';
 
 import { type OutstandingBlockers, outstandingBlockers } from '~/Core/Tickets/Application/Services/outstandingBlockers';
-import { readClassifications } from '~/Core/Tickets/Application/Services/readClassifications';
+import { classificationsOf, readClassifications } from '~/Core/Tickets/Application/Services/readClassifications';
 import { readTicketScope } from '~/Core/Tickets/Application/Services/ticketScope';
 import type { Claim } from '~/Core/Tickets/Domain/Entities/Claim/entity';
 import type { Classification, ClassificationRecord } from '~/Core/Tickets/Domain/Entities/Classification/entity';
@@ -60,9 +60,7 @@ const factsWith = (
     ? facts
     : {
         ...facts,
-        classifications: new Map<TicketId, Classification>(
-          [...records].map(([ticket, record]) => [ticket, record.classification])
-        ),
+        classifications: classificationsOf(records),
       };
 
 /**

@@ -1,7 +1,6 @@
 import { Console, Effect } from 'effect';
 
-import type { Project } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Project';
-
+import type { ShowStatusCommand } from '../ShowStatus/command';
 import { formatStatusLines, type StatusLine, ticketStatuses } from '../ShowStatus/showStatus';
 
 // A ticket the Engine held back: neither done nor Eligible.
@@ -12,9 +11,9 @@ const isHeld = ({ status }: StatusLine) => status !== 'done' && status !== 'elig
  * Status and the reason, as `rippls status` prints it: for a classified Source,
  * the Classification and its reason, as the Ledger holds them.
  */
-export const reportHeld = (project: Project | undefined, classify: boolean) =>
+export const reportHeld = (command: ShowStatusCommand) =>
   Effect.gen(function* () {
-    const held = (yield* ticketStatuses({ project, classify })).filter(isHeld);
+    const held = (yield* ticketStatuses(command)).filter(isHeld);
     if (held.length === 0) {
       return yield* Console.log('No tickets are held back');
     }
