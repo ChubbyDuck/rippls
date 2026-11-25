@@ -116,6 +116,7 @@ export const processTicket = ({
   runnerId,
   check = defaultCheckConfig,
   commit = defaultCommitConfig,
+  live = false,
 }: ProcessTicketCommand) =>
   Effect.gen(function* () {
     const harnessSelector = yield* HarnessSelector;
@@ -141,7 +142,7 @@ export const processTicket = ({
     );
     // Only the Worktree Manager knows the branch, so the preparation is logged once it returns.
     yield* Console.log(`${ticket.label} works in its Workspace on branch ${worktree.branch} at ${worktree.path}`);
-    const worktreeHarness = harnessInWorktree(harness, worktree.path);
+    const worktreeHarness = harnessInWorktree(harness, worktree.path, live);
     const outcome = yield* strategy
       .run(ticket, worktreeHarness)
       .pipe(Effect.withSpan('strategy.run', { attributes: { harness: harness.name, strategy: strategy.name } }));

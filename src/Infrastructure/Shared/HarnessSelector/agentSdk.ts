@@ -7,6 +7,7 @@ import { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRunt
 import type { Harness, ModelDemand, ModelTier } from '~/Core/Shared/Ports/Harness';
 
 import { harnessLogOf, ignoreHarnessLogs } from './harnessLogs';
+import { createStreamRenderer } from './renderAgentStream';
 
 /** What config sets on the Claude Harness on the Agent SDK. */
 export type AgentSdkSettings = Pick<ConfiguredHarness, 'model' | 'effort' | 'executable'>;
@@ -102,8 +103,10 @@ const sessionOf = (message: SDKMessage): string | undefined =>
 /**
  * Claude on the Agent SDK. Each run starts a session of the `claude` executable in
  * the Workspace and writes every message of it, one JSON line each, to the per-run
- * log file under its label, with what the CLI wrote to stderr. A session that ends
- * without a successful result fails with its identity, when it has one.
+ * log file under its label, with what the CLI wrote to stderr. A live run also
+ * prints each message in the terminal with the loop's stream renderer. A session
+ * that ends without a successful result fails with its identity, when it has one.
+ * An interrupted run stops its session and prints the command that resumes it.
  */
 export const agentSdkHarness = (
   settings: AgentSdkSettings,
@@ -126,16 +129,25 @@ export const agentSdkHarness = (
       const log = harnessLogOf(path, repositoryRoot, options.label);
       const append = (line: string) => fs.writeFileString(log, `${line}\n`, { flag: 'a' }).pipe(Effect.ignore);
       const model = modelOf(options.model, settings.model);
+      const cwd = options.cwd ?? repositoryRoot;
+      const renderer = options.live === true ? createStreamRenderer({ repoRoot: cwd }) : undefined;
       const stderr: string[] = [];
       let session: string | undefined;
       let result: SDKResultMessage | undefined;
       const failed = () => new HarnessRuntimeError(session === undefined ? {} : { session });
+      const interrupted = Effect.suspend(() =>
+        Console.error(
+          session === undefined
+            ? `${options.label} is interrupted before its session started`
+            : `${options.label} is interrupted; resume its session in ${cwd} with: claude --resume ${session}`
+        )
+      );
       const run = query({
         prompt,
         options: {
           ...agentSdkOptionsOf({
             executable: executable.value,
-            cwd: options.cwd ?? repositoryRoot,
+            cwd,
             env: process.env,
             ...(model === undefined ? {} : { model }),
             ...(settings.effort === undefined ? {} : { effort: settings.effort }),
@@ -145,20 +157,21 @@ export const agentSdkHarness = (
           },
         },
       });
-      yield* Stream.fromAsyncIterable(run, failed).pipe(
+      // The stream iterates the Query itself, not the messages it hands out, so that
+      // ending the stream, an interrupt included, closes the Query and stops its
+      // session before it waits for the next message.
+      yield* Stream.fromAsyncIterable({ [Symbol.asyncIterator]: () => run }, failed).pipe(
         Stream.runForEach((message) =>
           Effect.sync(() => {
             session ??= sessionOf(message);
             if (message.type === 'result') {
               result = message;
             }
+            renderer?.render(message);
           }).pipe(Effect.andThen(append(JSON.stringify(message))))
         ),
-        Effect.ensuring(
-          Effect.sync(() => run.close()).pipe(
-            Effect.andThen(Effect.suspend(() => (stderr.length === 0 ? Effect.void : append(stderr.join('')))))
-          )
-        )
+        Effect.onInterrupt(() => interrupted),
+        Effect.ensuring(Effect.suspend(() => (stderr.length === 0 ? Effect.void : append(stderr.join('')))))
       );
       if (result?.subtype !== 'success' || result.is_error) {
         return yield* failed();

@@ -244,7 +244,10 @@ Common flags:
 - `--limit <count>` caps how many Tickets this run takes from the Ticket Stream.
 - `--concurrency <count>` keeps that many Runners available. Default: `1`. In place,
   a Concurrency above one fails at start: set `workspace: worktree` first (see
-  [Workspace](#workspace)).
+  [Workspace](#workspace)). With a Concurrency of one, Claude on the Agent SDK prints
+  its session live in the terminal. Above one, only the log files are written, and the
+  Engine prints a line per Runner when a ticket starts (`is taken into the runner`) and
+  when it ends (`leaves the runner`).
 - `--watch` keeps the run polling while Idle, instead of ending it (a Watch rather than a
   Drain).
 - `--idle-timeout <duration>` ends a Watch after continuous Idle time. Default: none, so a
@@ -302,7 +305,13 @@ folder:3 has a blocker that cannot be resolved, so it stays blocked: folder:99
 unreadable files whatever their Project, since an unreadable file's Project cannot be
 read.
 
-Use `Ctrl-C` to stop a run. On exit an Engine ends only the Claims it holds, and reports
+Use `Ctrl-C` to stop a run. The first `Ctrl-C` stops the running session and prints the
+command that resumes it, `claude --resume <session>`, for Claude on the Agent SDK. The
+ticket is not escalated: its Claim is released, so the next run takes it again. The run
+then ends, and prints the Run Log. A second `Ctrl-C` exits at once, and leaves the Claims
+the Engine still holds as Stale Claims, which the next run replaces.
+
+On exit an Engine ends only the Claims it holds, and reports
 to the Source the end state that the Ledger shows for each: done, escalated, or released.
 The Claims of another Engine on the same
 Repository Root stay in place, so two Engines can run side by side.
@@ -696,6 +705,11 @@ message.
 When a session fails, the Engine prints the command that resumes it, `claude --resume
 <session>`, to run in the Workspace, and an Escalation in place holds the session (see
 [Escalation](#escalation)).
+
+With a Concurrency of one, the session streams live in the terminal: its text, each tool
+call with a short result, and a summary line when it ends. Above one, the sessions are
+not printed. Either way, the full session goes to its log file (see
+[Runtime defaults and tracing](#runtime-defaults-and-tracing)).
 
 ### Scheduled Harness rotation
 

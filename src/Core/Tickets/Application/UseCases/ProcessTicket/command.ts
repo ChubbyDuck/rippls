@@ -10,4 +10,7 @@ export type ProcessTicketCommand = {
   // The commit prompt and its model demand, for a Workspace left dirty. Without
   // it the default is used.
   readonly commit?: CommitConfig;
+  // Whether every Harness run of the ticket prints its session live in the
+  // terminal. Off unless the Engine turns it on.
+  readonly live?: boolean;
 };

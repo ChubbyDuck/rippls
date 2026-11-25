@@ -26,6 +26,9 @@ export interface HarnessRunOptions {
   readonly cwd?: string;
   // Shared model filter for this run. When omitted, the harness's default model is used.
   readonly model?: ModelDemand;
+  // Whether the run prints its session in the terminal as it works, for a Harness
+  // that can. The log file is written either way.
+  readonly live?: boolean;
 }
 
 export interface HarnessRunResult {

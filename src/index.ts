@@ -182,9 +182,29 @@ const isExplained = (error: unknown): error is Error =>
 const describeError = (error: unknown) =>
   error instanceof Config.ConfigError ? error.cause.message : isExplained(error) ? error.message : error;
 
-export const run = () =>
+// The first Ctrl-C interrupts the program, as the runtime does: the running session
+// stops, the Engine ends the Claims it holds with no Escalation, and the Run Log is
+// printed. A second Ctrl-C exits at once, so a Claim the Engine still holds stays
+// in the Ledger as a Stale Claim for the next run.
+const forceExitOnSecondInterrupt = () => {
+  let interrupted = false;
+  const onInterrupt = () => {
+    if (interrupted) {
+      process.exit(130);
+    }
+    interrupted = true;
+    process.stderr.write('\nInterrupted; stopping the run (Ctrl-C again to force the exit)\n');
+  };
+  process.on('SIGINT', onInterrupt);
+  return Effect.sync(() => process.removeListener('SIGINT', onInterrupt));
+};
+
+export const run = () => {
+  const stopForcingExit = forceExitOnSecondInterrupt();
   program.pipe(
     Effect.tapError((error) => Effect.logError(describeError(error))),
+    Effect.ensuring(stopForcingExit),
     NodeRuntime.runMain({ disableErrorReporting: true })
   );
+};
 

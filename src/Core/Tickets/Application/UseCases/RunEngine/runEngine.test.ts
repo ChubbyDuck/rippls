@@ -1,5 +1,5 @@
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { ConfigProvider, Console, Deferred, Duration, Effect, FileSystem, Fiber, Layer, Path, type PlatformError, Random, Result, Schema } from 'effect';
+import { ConfigProvider, Console, Deferred, Duration, Effect, Exit, FileSystem, Fiber, Layer, Path, type PlatformError, Random, Result, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { ChildProcess, ChildProcessSpawner } from 'effect/unstable/process';
 import { expect, test } from 'vitest';
@@ -329,6 +329,7 @@ test('runEngine claims each ticket and reports the Claim before a Runner takes i
     'Ticket folder:1 -- implementation has no check command configured, so the check is skipped',
     'Ticket folder:1 -- implementation has its work committed on branch ticket-folder-1',
     'Ticket folder:1 -- implementation is done',
+    `Ticket folder:1 -- implementation leaves the runner ${claiming}`,
     'Ticket folder:2 -- implementation is claimed',
     `Ticket folder:2 -- implementation is taken into the runner ${claiming}`,
     "Ticket folder:2 -- implementation is processed by 'implementation' strategy and 'default' harness using 'default-model'",
@@ -337,6 +338,7 @@ test('runEngine claims each ticket and reports the Claim before a Runner takes i
     'Ticket folder:2 -- implementation has no check command configured, so the check is skipped',
     'Ticket folder:2 -- implementation has its work committed on branch ticket-folder-2',
     'Ticket folder:2 -- implementation is done',
+    `Ticket folder:2 -- implementation leaves the runner ${claiming}`,
   ]);
 });
 
@@ -2083,6 +2085,110 @@ test('runEngine logs a Run Log that cannot be read, and ends the run as it would
 
   expect(outcome).toBeUndefined();
   expect(messages.at(-1)).toBe(`The Run Log cannot be used at ${path}: permission denied`);
+});
+
+// A Harness that prints a line of its session for each run told to print it live,
+// as Claude on the Agent SDK does.
+const sessionOutput = 'session output';
+
+const livePrintingHarness = (live: Array<boolean | undefined>) =>
+  Layer.succeed(HarnessSelector, {
+    select: Effect.succeed({
+      name: 'default',
+      model: 'default-model',
+      run: (_prompt, options) =>
+        Effect.sync(() => {
+          live.push(options.live);
+        }).pipe(
+          Effect.andThen(options.live === true ? Console.log(sessionOutput) : Effect.void),
+          Effect.as({ completionSignal: undefined })
+        ),
+    } satisfies Harness),
+  });
+
+test('runEngine with a Concurrency of one has every Harness run of a ticket print its session live', async () => {
+  const messages: string[] = [];
+  const live: Array<boolean | undefined> = [];
+  const layer = Layer.mergeAll(
+    fakeSource([sampleTicket(1)]).layer,
+    livePrintingHarness(live),
+    StrategySelectorNoop,
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+
+  await Effect.runPromise(runEngine({ project }).pipe(Effect.provide(layer)));
+
+  expect(live).toEqual([true]);
+  expect(messages.filter((message) => message === sessionOutput)).toHaveLength(1);
+});
+
+test('runEngine with a Concurrency above one prints one line per Runner when a ticket starts and when it ends, and no session output', async () => {
+  const messages: string[] = [];
+  const live: Array<boolean | undefined> = [];
+  const layer = Layer.mergeAll(
+    fakeSource([sampleTicket(1), sampleTicket(2)]).layer,
+    livePrintingHarness(live),
+    StrategySelectorNoop,
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+
+  await Effect.runPromise(runEngine({ project, concurrency: 2, workspace: 'worktree' }).pipe(Effect.provide(layer)));
+
+  const second = runnerIdFrom(engineId, '1');
+  const runnerLines = (ticket: TicketId) =>
+    messages.filter((message) => message.startsWith(`Ticket ${ticket} `) && message.includes(' the runner '));
+  expect(live).toEqual([false, false]);
+  expect(messages).not.toContain(sessionOutput);
+  expect(runnerLines(id(1))).toEqual([
+    `Ticket ${id(1)} -- implementation is taken into the runner ${claiming}`,
+    `Ticket ${id(1)} -- implementation leaves the runner ${claiming}`,
+  ]);
+  expect(runnerLines(id(2))).toEqual([
+    `Ticket ${id(2)} -- implementation is taken into the runner ${second}`,
+    `Ticket ${id(2)} -- implementation leaves the runner ${second}`,
+  ]);
+});
+
+test('runEngine interrupted during Ticket Processing releases the Claim, records no Escalation, ends the run, and prints the Run Log', async () => {
+  const messages: string[] = [];
+  const writes: RunLogWrite[] = [];
+  const ledger = makeLedgerMemory();
+  const runLog = makeRunLogMemory();
+  const source = fakeSource([sampleTicket(1), sampleTicket(2)]);
+  const layer = Layer.mergeAll(
+    EngineStartupTest,
+    ledger.layer,
+    runLog.layer,
+    source.layer,
+    runLogWritingHarness(runLog, writes, Effect.never),
+    StrategySelectorNoop,
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+
+  const exit = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* realRunEngine({ project }).pipe(
+        Random.withSeed('test'),
+        Effect.provide(layer),
+        Effect.forkChild({ startImmediately: true })
+      );
+      yield* until(() => writes.length === 1);
+      yield* Fiber.interrupt(fiber);
+      return yield* Fiber.await(fiber);
+    })
+  );
+
+  expect(Exit.hasInterrupts(exit)).toBe(true);
+  expect(ledger.claims.size).toBe(0);
+  expect(ledger.escalated.size).toBe(0);
+  expect(source.reports).toEqual([
+    { ticket: id(1), event: 'claimed' },
+    { ticket: id(1), event: 'released' },
+  ]);
+  expect(messages.slice(-2)).toEqual([
+    `Ticket ${id(1)} -- implementation leaves the runner ${claiming}`,
+    printedRunLog(runLog.path, '2 entries', `ticket-${id(1)}`),
+  ]);
 });
 
 test('runEngine in a Watch keeps polling while Idle and takes a ticket that becomes Eligible on a later poll', async () => {
