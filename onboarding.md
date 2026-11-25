@@ -1,6 +1,6 @@
 # Rippls in one sitting
 
-**What it is:** a CLI (`rippls`) you run inside any Git repo. It pulls tickets from a folder of Markdown files or from Linear, hands each one to a coding-agent CLI (Claude Code, Codex, Cursor, OpenCode) in its Workspace, then lands the result or escalates to a human. The Workspace is in place by default: the Repository Root on its current branch, with nothing to merge. With `workspace: worktree`, it is an isolated Git worktree that is merged on success ([ADR 0005](docs/adr/0005-in-place-workspace-by-default.md)). It is about 5,900 lines of TypeScript on Effect 4 (RC), with 10,700 lines of tests. Tests (587), typecheck and lint all pass right now.
+**What it is:** a CLI (`rippls`) you run inside any Git repo. It pulls tickets from a folder of Markdown files or from Linear, hands each one to a coding-agent CLI (Claude Code, Codex, Cursor, OpenCode) in its Workspace, then lands the result or escalates to a human. The Workspace is in place by default: the Repository Root on its current branch, with nothing to merge. With `workspace: worktree`, it is an isolated Git worktree that is merged on success ([ADR 0005](docs/adr/0005-in-place-workspace-by-default.md)). It is about 5,900 lines of TypeScript on Effect 4 (RC), with 10,700 lines of tests. Tests (588), typecheck and lint all pass right now.
 
 ## The one flow to hold in your head
 

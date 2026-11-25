@@ -53,7 +53,7 @@ import { retryTicket } from '../RetryTicket/retryTicket';
 
 import type { RunEngineCommand } from './command';
 import { createEngine } from './createEngine';
-import { runEngine as runEngineWithRunLog } from './runEngine';
+import { runEngine as realRunEngine } from './runEngine';
 
 // As the real Worktree Manager does, the fake names the branch of a Ticket Worktree
 // from the ticket identity with the characters unsafe in a branch name replaced.
@@ -72,7 +72,7 @@ const WorktreeManagerNoop = Layer.succeed(WorktreeManager, {
 
 // The Engine of most tests runs with a Run Log that no Agent writes, so it prints none.
 const executeEngine = (command: RunEngineCommand) =>
-  runEngineWithRunLog(command).pipe(Effect.provide(makeRunLogMemory().layer));
+  realRunEngine(command).pipe(Effect.provide(makeRunLogMemory().layer));
 
 const EngineStartupTest = Layer.mergeAll(
   Path.layer,
@@ -1924,8 +1924,10 @@ test('runEngine in a Drain that ends at its Limit prints no held tickets', async
 });
 
 // The Run Log. The Harness stands for the Agents: it appends a Question and a
-// Follow-up for its ticket to the Run Log at the path the Engine gives, and records
-// that path with the Workspace it ran in.
+// Follow-up for its ticket to the Run Log the Engine runs with, and records the
+// Run Log's path with the Workspace it ran in. No port reads the context during
+// Ticket Processing, so the Harness takes the Run Log from the same layer that
+// the Engine requires.
 
 type RunLogWrite = { readonly workspace: string | undefined; readonly runLog: string };
 
@@ -1967,7 +1969,7 @@ const runWithRunLog = (
   runLog: ReturnType<typeof makeRunLogMemory>,
   layer: Layer.Layer<TicketSource | HarnessSelector | StrategySelector>
 ) =>
-  runEngineWithRunLog(command).pipe(
+  realRunEngine(command).pipe(
     Random.withSeed('test'),
     Effect.provide(Layer.mergeAll(EngineStartupTest, makeLedgerMemory().layer, runLog.layer, TestClock.layer(), layer))
   );
@@ -1999,7 +2001,7 @@ test.each([
   { workspace: 'in-place' as const, manager: WorktreeManagerInPlaceNoop, cwd: '/repo' },
   { workspace: 'worktree' as const, manager: WorktreeManagerNoop, cwd: '/repo/.sandcastle/worktrees/ticket-folder-1' },
 ])(
-  'runEngine gives Ticket Processing the Run Log in the Repository Root, $workspace, and prints what the Agents wrote on exit with its entry count',
+  'runEngine keeps one Run Log path in the Repository Root whatever the Workspace, $workspace, and prints what the Agents wrote on exit with its entry count',
   async ({ workspace, manager, cwd }) => {
     const messages: string[] = [];
     const writes: RunLogWrite[] = [];
@@ -2057,7 +2059,7 @@ test('runEngine prints nothing of a Run Log that no Agent wrote', async () => {
 
 test('runEngine logs a Run Log that cannot be read, and ends the run as it would have', async () => {
   const messages: string[] = [];
-  const path = '/repo/.agents/run-logs/2026-11-25T18-24-50Z.md';
+  const path = '/repo/.agents/run-logs/2026-11-25T18-24-50.123Z.md';
   const unreadable = Layer.succeed(RunLog, {
     path,
     prepare: Effect.void,
@@ -2071,14 +2073,14 @@ test('runEngine logs a Run Log that cannot be read, and ends the run as it would
   );
 
   const outcome = await Effect.runPromise(
-    runEngineWithRunLog({ project }).pipe(
+    realRunEngine({ project }).pipe(
       Random.withSeed('test'),
       Effect.provide(Layer.mergeAll(EngineStartupTest, makeLedgerMemory().layer, unreadable, TestClock.layer(), layer))
     )
   );
 
   expect(outcome).toBeUndefined();
-  expect(messages.at(-1)).toBe(`The Run Log at ${path} cannot be used: permission denied`);
+  expect(messages.at(-1)).toBe(`The Run Log cannot be used at ${path}: permission denied`);
 });
 
 test('runEngine in a Watch keeps polling while Idle and takes a ticket that becomes Eligible on a later poll', async () => {

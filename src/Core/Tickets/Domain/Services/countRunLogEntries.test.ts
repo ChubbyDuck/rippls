@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { runLogEntries } from './runLogEntries';
+import { countRunLogEntries } from './countRunLogEntries';
 
 test('a Run Log has one entry per top-level bullet, under every ticket heading', () => {
   const content = [
@@ -16,9 +16,9 @@ test('a Run Log has one entry per top-level bullet, under every ticket heading',
     '',
   ].join('\n');
 
-  expect(runLogEntries(content)).toBe(3);
+  expect(countRunLogEntries(content)).toBe(3);
 });
 
 test('a Run Log with headings and no bullet has no entry', () => {
-  expect(runLogEntries('## 01-first.md\n\nNothing for the owner.\n')).toBe(0);
+  expect(countRunLogEntries('## 01-first.md\n\nNothing for the owner.\n')).toBe(0);
 });

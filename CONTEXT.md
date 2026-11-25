@@ -202,8 +202,8 @@ as one is Eligible.
 _Avoid_: daemon, background mode, poll mode
 
 **Run Log**:
-The file one Engine run leaves next to its tickets folder, holding what its Agents
-left for a human: Questions and Follow-ups, under the Ticket that left each. Run Logs
+The file one Engine run leaves next to its tickets folder, or in `.agents` at the
+Repository Root for a Source with none, holding what its Agents left for a human: Questions and Follow-ups, under the Ticket that left each. Run Logs
 pile up, one per run, until a human settles them.
 _Avoid_: loop log, report
 

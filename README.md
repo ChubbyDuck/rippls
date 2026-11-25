@@ -309,7 +309,7 @@ Repository Root stay in place, so two Engines can run side by side.
 ### The Run Log
 
 Each run leaves a **Run Log** for you: a file named by the run's start time in UTC, such
-as `2026-11-25T18-24-50Z.md`, in a `run-logs` folder next to the tickets folder
+as `2026-11-25T18-24-50.123Z.md`, in a `run-logs` folder next to the tickets folder
 (`.agents/run-logs` for the default queue; with a Linear Source, `.agents/run-logs` at the
 Repository Root). The Agents write it, not the Engine: a heading per ticket, and one
 bullet per entry, marked **Question** (a decision only you can make, with the options and
@@ -322,7 +322,7 @@ A folder that exists is kept as it is. On every exit, a failure included, the En
 prints the Run Log with its entry count, if an Agent wrote one:
 
 ```text
-Run Log at /repo/.agents/run-logs/2026-11-25T18-24-50Z.md, with 2 entries:
+Run Log at /repo/.agents/run-logs/2026-11-25T18-24-50.123Z.md, with 2 entries:
 
 ## 04-add-the-status-line.md
 

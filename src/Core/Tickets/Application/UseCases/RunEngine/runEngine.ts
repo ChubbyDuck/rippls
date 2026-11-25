@@ -1,7 +1,7 @@
 import { Console, Effect, Queue, Ref, Stream } from 'effect';
 
 import type { Runner } from '~/Core/Shared/Domain/Entities/Runner';
-import { defaultPollInterval, defaultWorkspace } from '~/Core/Shared/Domain/EngineConfig';
+import { defaultPollInterval, defaultWorkspace, type Workspace } from '~/Core/Shared/Domain/EngineConfig';
 import { RepositoryRoot } from '~/Core/Shared/Domain/RepositoryRoot';
 import type { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
 import type { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
@@ -43,18 +43,22 @@ const endOwnClaims = (engine: EngineId) =>
     Effect.catchTag('LedgerError', (error) => Console.error('Failed to release the Claims of the Engine after the run', error))
   );
 
+// The run once its Concurrency and Workspace are settled.
+type SettledRun = RunEngineCommand & { readonly concurrency: number; readonly workspace: Workspace };
+
 const runTickets = Effect.fnUntraced(function* ({
   project,
   limit,
-  concurrency = 1,
-  workspace = defaultWorkspace,
+  concurrency,
+  workspace,
   watch = false,
   idleTimeout,
   pollInterval = defaultPollInterval,
   check,
   commit,
-}: RunEngineCommand) {
+}: SettledRun) {
   const root = yield* RepositoryRoot;
+  // In place needs no worktrees directory.
   if (workspace === 'worktree') {
     yield* ensureWorktreesWritable(root);
   }
@@ -110,7 +114,7 @@ const runTickets = Effect.fnUntraced(function* ({
 
 export const runEngine = Effect.fn('engine.run')(function* (command: RunEngineCommand) {
   // In place, every Runner would share the Repository Root, so the run fails
-  // before it touches anything. In place needs no worktrees directory.
+  // before it touches anything.
   const { concurrency = 1, workspace = defaultWorkspace } = command;
   if (workspace === 'in-place' && concurrency > 1) {
     return yield* new ConcurrencyNotInPlace({ concurrency });
@@ -119,5 +123,5 @@ export const runEngine = Effect.fn('engine.run')(function* (command: RunEngineCo
   // exit, a failure or an interruption included.
   const runLog = yield* RunLog;
   yield* runLog.prepare;
-  return yield* runTickets(command).pipe(Effect.ensuring(printRunLog));
+  return yield* runTickets({ ...command, concurrency, workspace }).pipe(Effect.ensuring(printRunLog));
 });

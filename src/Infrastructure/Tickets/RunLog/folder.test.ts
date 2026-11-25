@@ -34,8 +34,8 @@ const runLogIn = (folder: string) => RunLog.pipe(Effect.provide(RunLogFolderLive
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices>) =>
   Effect.runPromise(effect.pipe(Effect.provide(NodeServices.layer)));
 
-test('a Run Log is named by the start time of its run in UTC, to the second', () => {
-  expect(runLogName(DateTime.makeUnsafe('2026-11-25T18:24:50.123Z'))).toBe('2026-11-25T18-24-50Z.md');
+test('a Run Log is named by the start time of its run in UTC, to the millisecond', () => {
+  expect(runLogName(DateTime.makeUnsafe('2026-11-25T18:24:50.123Z'))).toBe('2026-11-25T18-24-50.123Z.md');
 });
 
 test('a Run Log lives in the given folder, at an absolute path', async () => {
@@ -48,7 +48,7 @@ test('a Run Log lives in the given folder, at an absolute path', async () => {
   );
 
   expect(path.startsWith(`${runLogs}/`)).toBe(true);
-  expect(path).toMatch(/\/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.md$/);
+  expect(path).toMatch(/\/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z\.md$/);
 });
 
 test('prepare creates the folder with an ignore file that ignores everything in it', async () => {
@@ -132,4 +132,19 @@ test('read fails with the path of the Run Log when the file cannot be read', asy
 
   expect(error._tag).toBe('RunLogError');
   expect(error.message).toContain(error.path);
+});
+
+test('prepare fails with the path of the folder when the folder cannot be made', async () => {
+  const { error, runLogs } = await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { runLogs } = yield* repository;
+      yield* fs.makeDirectory(runLogs.replace(/\/run-logs$/, ''), { recursive: true });
+      yield* fs.writeFileString(runLogs, 'a file where the folder goes\n');
+      return { error: yield* Effect.flip((yield* runLogIn(runLogs)).prepare), runLogs };
+    })
+  );
+
+  expect(error.path).toBe(runLogs);
+  expect(error.message).toContain(`The Run Log cannot be used at ${runLogs}:`);
 });
