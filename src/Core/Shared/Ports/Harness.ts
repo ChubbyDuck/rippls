@@ -1,6 +1,7 @@
 import type { Effect } from 'effect';
 
 import type { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRuntimeError';
+import type { SlashCommandNotFound } from '~/Core/Shared/Domain/Exceptions/SlashCommandNotFound';
 
 export const modelTiers = ['low', 'mid', 'high'] as const;
 
@@ -45,5 +46,10 @@ export interface Harness {
   readonly name: string;
   // The default model for this harness. Always available; a run demand may pick another.
   readonly model: string;
-  readonly run: (prompt: string, options: HarnessRunOptions) => Effect.Effect<HarnessRunResult, HarnessRuntimeError>;
+  // A Harness that can check a slash command before it sends the prompt fails with
+  // SlashCommandNotFound when the session does not list it.
+  readonly run: (
+    prompt: string,
+    options: HarnessRunOptions
+  ) => Effect.Effect<HarnessRunResult, HarnessRuntimeError | SlashCommandNotFound>;
 }

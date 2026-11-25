@@ -1,9 +1,18 @@
 import { delimiter } from 'node:path';
-import { type Options, query, type SDKMessage, type SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
+import {
+  type Options,
+  type Query,
+  query,
+  type SDKMessage,
+  type SDKResultMessage,
+  type SDKUserMessage,
+  type SlashCommand,
+} from '@anthropic-ai/claude-agent-sdk';
 import { Console, Effect, type FileSystem, Option, type Path, Stream } from 'effect';
 
 import type { AgentEffort, ConfiguredHarness } from '~/Core/Shared/Domain/EngineConfig';
 import { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRuntimeError';
+import { SlashCommandNotFound } from '~/Core/Shared/Domain/Exceptions/SlashCommandNotFound';
 import type { Harness, ModelDemand, ModelTier } from '~/Core/Shared/Ports/Harness';
 
 import { harnessLogOf, ignoreHarnessLogs } from './harnessLogs';
@@ -97,6 +106,22 @@ export const completionSignalOf = (finalMessage: string, signals: readonly strin
       undefined
     )?.signal;
 
+/**
+ * The name of the slash command a prompt starts with, without its slash, or none.
+ * A path such as `/src/index.ts` is no command.
+ */
+export const slashCommandOf = (prompt: string): string | undefined => /^\/([^\s/]+)(?=\s|$)/.exec(prompt)?.[1];
+
+/** Whether a session that lists these commands has the named one, by its name or an alias. */
+export const listsCommand = (commands: readonly SlashCommand[], name: string): boolean =>
+  commands.some((command) => command.name === name || (command.aliases ?? []).includes(name));
+
+const userMessageOf = (prompt: string): SDKUserMessage => ({
+  type: 'user',
+  message: { role: 'user', content: [{ type: 'text', text: prompt }] },
+  parent_tool_use_id: null,
+});
+
 const sessionOf = (message: SDKMessage): string | undefined =>
   'session_id' in message && typeof message.session_id === 'string' ? message.session_id : undefined;
 
@@ -106,7 +131,10 @@ const sessionOf = (message: SDKMessage): string | undefined =>
  * log file under its label, with what the CLI wrote to stderr. A live run also
  * prints each message in the terminal with the stream renderer of `claude-loop`. A session
  * that ends without a successful result fails with its identity, when it has one.
- * An interrupted run stops its session and prints the command that resumes it.
+ * A prompt that starts with a slash command is sent only when the session lists
+ * the command; otherwise the session gets no prompt, and the run fails with the
+ * name of the command. An interrupted run stops its session and prints the
+ * command that resumes it.
  */
 export const agentSdkHarness = (
   settings: AgentSdkSettings,
@@ -142,8 +170,22 @@ export const agentSdkHarness = (
             : `${options.label} is interrupted; resume its session in ${cwd} with: claude --resume ${session}`
         )
       );
+      // The prompt goes in as a stream of one message, so that the session lists its
+      // commands before the prompt is sent. A missing command ends the stream with
+      // no message, and the session with no prompt. The SDK starts reading the
+      // stream before `query` returns, so the stream waits for the Query first.
+      const command = slashCommandOf(prompt);
+      let missing: string | undefined;
+      const started = Promise.withResolvers<Query>();
+      async function* input(): AsyncGenerator<SDKUserMessage> {
+        if (command !== undefined && !listsCommand(await (await started.promise).supportedCommands(), command)) {
+          missing = command;
+          return;
+        }
+        yield userMessageOf(prompt);
+      }
       const run = query({
-        prompt,
+        prompt: input(),
         options: {
           ...agentSdkOptionsOf({
             executable: executable.value,
@@ -157,6 +199,7 @@ export const agentSdkHarness = (
           },
         },
       });
+      started.resolve(run);
       // A Ctrl-C in the terminal reaches the `claude` process too, which can end
       // before the interrupt reaches this run. As in `claude-loop`, a session that
       // ends after a SIGINT is interrupted, not failed, so it escalates nothing.
@@ -164,8 +207,14 @@ export const agentSdkHarness = (
       const onSignal = () => {
         signalled = true;
       };
+      // A session sent no prompt ends without a result, so it fails with the name of
+      // the command it did not have, however the `claude` process ended.
       const failedUnlessSignalled = (error: HarnessRuntimeError) =>
-        Effect.suspend(() => (signalled ? Effect.interrupt : Effect.fail(error)));
+        Effect.suspend(() =>
+          signalled
+            ? Effect.interrupt
+            : Effect.fail(missing === undefined ? error : new SlashCommandNotFound({ command: missing }))
+        );
       process.on('SIGINT', onSignal);
       // The stream iterates the Query itself, not the messages it hands out, so that
       // ending the stream, an interrupt included, closes the Query and stops its

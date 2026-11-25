@@ -2,6 +2,7 @@ import { Console, Effect, Result } from 'effect';
 
 import { defaultCheckConfig, defaultCommitConfig } from '~/Core/Shared/Domain/EngineConfig';
 import type { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRuntimeError';
+import type { SlashCommandNotFound } from '~/Core/Shared/Domain/Exceptions/SlashCommandNotFound';
 import { HarnessSelector } from '~/Core/Shared/Ports/HarnessSelector';
 import type { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import { EngineHalted } from '~/Core/Tickets/Domain/Exceptions/EngineHalted';
@@ -52,6 +53,15 @@ const escalate = (ticket: Ticket, worktree: Worktree, reason: string, session?: 
     return yield* new EngineHalted({ ticketId: ticket.id, reason });
   });
 
+// A prompt whose slash command the session does not list was never sent, so the
+// ticket is not escalated: the Engine halts with the name of the command, and the
+// exit that follows releases the Claim, so the ticket runs again once the command
+// exists.
+const haltWithoutCommand = (ticket: Ticket, error: SlashCommandNotFound) =>
+  Console.error(
+    `${ticket.label} needs the /${error.command} command, which the session does not have; the ticket is not escalated, and its Claim is released`
+  ).pipe(Effect.andThen(Effect.fail(new EngineHalted({ ticketId: ticket.id, reason: error.message }))));
+
 // A ticket is done exactly when its work has landed. The Source hears done before
 // the merge, so what it changes in the Ticket Worktree lands with the work; a
 // report that fails is a failure of Ticket Processing. A failed merge halts the
@@ -96,10 +106,11 @@ const landDone = (ticket: Ticket, worktree: Worktree) =>
 type PostCondition = { readonly passed: boolean; readonly session?: string };
 
 // A step after the Strategy that the Worktree Manager or the Harness cannot carry
-// out fails as its post-condition does: the error is logged and the step does not pass.
+// out fails as its post-condition does: the error is logged and the step does not
+// pass. A slash command that the session does not list is no such failure.
 const failingOn =
   (messages: { readonly worktree: string; readonly harness: string }) =>
-  <R>(step: Effect.Effect<boolean, WorktreeCommandError | HarnessRuntimeError, R>) =>
+  <R>(step: Effect.Effect<boolean, WorktreeCommandError | HarnessRuntimeError | SlashCommandNotFound, R>) =>
     step.pipe(
       Effect.map((passed): PostCondition => ({ passed })),
       Effect.catchTags({
@@ -147,7 +158,10 @@ export const processTicket = ({
       .run(ticket, worktreeHarness)
       .pipe(Effect.withSpan('strategy.run', { attributes: { harness: harness.name, strategy: strategy.name } }));
     if (Result.isFailure(outcome)) {
-      return yield* escalate(ticket, worktree, outcome.failure.message, outcome.failure.session);
+      const failure = outcome.failure;
+      return yield* failure._tag === 'SlashCommandNotFound'
+        ? Effect.fail(failure)
+        : escalate(ticket, worktree, failure.message, failure.session);
     }
     // A check command that cannot run, or a fix the Harness cannot carry out, fails
     // the check as a failing command does.
@@ -174,6 +188,7 @@ export const processTicket = ({
     }
     yield* landDone(ticket, worktree);
   }).pipe(
+    Effect.catchTag('SlashCommandNotFound', (error) => haltWithoutCommand(ticket, error)),
     Effect.withSpan('runner.run', {
       attributes: {
         'ticket.id': ticket.id,

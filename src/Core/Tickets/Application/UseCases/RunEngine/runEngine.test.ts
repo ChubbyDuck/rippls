@@ -13,6 +13,7 @@ import {
   defaultFixPrompt,
 } from '~/Core/Shared/Domain/EngineConfig';
 import { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRuntimeError';
+import { SlashCommandNotFound } from '~/Core/Shared/Domain/Exceptions/SlashCommandNotFound';
 import { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
 import { runnerIdFrom } from '~/Core/Shared/Domain/Properties/RunnerId';
 import { RepositoryRoot } from '~/Core/Shared/Domain/RepositoryRoot';
@@ -804,6 +805,41 @@ test('runEngine records an escalation in the Ledger, reports no done to the Sour
   expect(source.reports).toEqual([
     { ticket: id(1), event: 'claimed' },
     { ticket: id(1), event: 'escalated' },
+  ]);
+});
+
+const harnessWithoutCommand = (command: string) =>
+  Layer.succeed(HarnessSelector, {
+    select: Effect.succeed({
+      name: 'default',
+      model: 'default-model',
+      run: () => Effect.fail(new SlashCommandNotFound({ command })),
+    } satisfies Harness),
+  });
+
+test('runEngine halts with the name of a slash command that the session does not have, releases the Claim, and records no Escalation', async () => {
+  const messages: string[] = [];
+  const ledger = makeLedgerMemory();
+  const source = fakeSource([sampleTicket(1), sampleTicket(2)]);
+  const layer = Layer.mergeAll(
+    source.layer,
+    harnessWithoutCommand('implement'),
+    StrategySelectorNoop,
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+
+  const error = await Effect.runPromise(runEngine({ project }, ledger).pipe(Effect.provide(layer), Effect.flip));
+
+  expect(error).toEqual(new EngineHalted({ ticketId: id(1), reason: 'the session has no /implement command' }));
+  expect(messages).toContain(
+    `Ticket ${id(1)} -- implementation needs the /implement command, which the session does not have; the ticket is not escalated, and its Claim is released`
+  );
+  expect(ledger.escalated.size).toBe(0);
+  expect(ledger.claims.size).toBe(0);
+  expect(ledger.done.size).toBe(0);
+  expect(source.reports).toEqual([
+    { ticket: id(1), event: 'claimed' },
+    { ticket: id(1), event: 'released' },
   ]);
 });
 

@@ -90,7 +90,9 @@ Processing in progress and no Eligible ticket, and then prints each ticket it he
 with its Ticket Status and reason. A **Watch** (`--watch`) keeps polling while Idle and
 takes a ticket as soon as it becomes Eligible; it ends only after an idle timeout that is
 set. A Strategy failure, a failed check, uncommitted work, or a failed done report
-escalates the Ticket and halts the run. In place, the Repository Root must be clean
+escalates the Ticket and halts the run. A slash command that the session does not have
+halts the run too, without an Escalation (see
+[Claude on the Agent SDK](#claude-on-the-agent-sdk)). In place, the Repository Root must be clean
 before each ticket: a dirty tree halts a Drain with the list of changed paths, and makes
 a Watch skip the poll and check again at the next one (see [Workspace](#workspace)).
 
@@ -707,6 +709,12 @@ message.
 When a session fails, the Engine prints the command that resumes it, `claude --resume
 <session>`, to run in the Workspace, and an Escalation in place holds the session (see
 [Escalation](#escalation)).
+
+A prompt that starts with a slash command, such as `/implement {{body}}`, is sent only
+when the session lists that command, by its name or an alias. When the session does
+not have it, no prompt is sent, and the Engine halts with a message that names the
+command. The ticket is not escalated: its Claim is released, so it runs again once the
+command exists. A prompt that does not start with a slash command is sent as it is.
 
 With a Concurrency of one, the session streams live in the terminal: its text, each tool
 call with a short result, and a summary line when it ends. Above one, the sessions are

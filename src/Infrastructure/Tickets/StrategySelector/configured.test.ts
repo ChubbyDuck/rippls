@@ -4,6 +4,7 @@ import { expect, test } from 'vitest';
 
 import { defaultStrategies, engineConfigProvider, type StrategyStep } from '~/Core/Shared/Domain/EngineConfig';
 import { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRuntimeError';
+import { SlashCommandNotFound } from '~/Core/Shared/Domain/Exceptions/SlashCommandNotFound';
 import type { Harness, HarnessRunOptions, HarnessRunResult } from '~/Core/Shared/Ports/Harness';
 import { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import { formatTicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
@@ -23,7 +24,10 @@ const ticket = Ticket.create({
   body: 'BODY',
 });
 
-type Handler = (prompt: string, options: HarnessRunOptions) => Effect.Effect<HarnessRunResult, HarnessRuntimeError>;
+type Handler = (
+  prompt: string,
+  options: HarnessRunOptions
+) => Effect.Effect<HarnessRunResult, HarnessRuntimeError | SlashCommandNotFound>;
 
 type Call = { readonly prompt: string; readonly options: HarnessRunOptions };
 
@@ -54,7 +58,7 @@ const run = (steps: readonly StrategyStep[], harness: Harness) =>
   Effect.runPromise(configuredStrategy('implementation', steps).run(ticket, harness));
 
 // The reason of the Escalation that a failed Strategy causes.
-const reasonOf = (outcome: Result.Result<void, StrategyRuntimeError>) =>
+const reasonOf = (outcome: Result.Result<void, StrategyRuntimeError | SlashCommandNotFound>) =>
   Result.getFailure(outcome).pipe(Option.map((error) => error.message));
 
 const verdictStep: StrategyStep = { prompt: 'Judge {{id}}.', verdict: true, retries: 1 };
@@ -182,6 +186,17 @@ test('a Harness error fails the Strategy and runs no further step', async () => 
 
   expect(outcome).toEqual(Result.fail(new StrategyRuntimeError({ step: 2, failure: 'Harness error' })));
   expect(reasonOf(outcome)).toEqual(Option.some('strategy failure: step 2, Harness error'));
+  expect(calls).toHaveLength(2);
+});
+
+test('a slash command that the session does not have comes back as it is, with no retry and no further step', async () => {
+  const { harness, calls } = harnessOf((prompt) =>
+    prompt.startsWith('/implement') ? Effect.fail(new SlashCommandNotFound({ command: 'implement' })) : succeeding(prompt, { label: '' })
+  );
+
+  const outcome = await run([{ prompt: 'Before.' }, { prompt: '/implement {{id}}', retries: 2 }, { prompt: 'After.' }], harness);
+
+  expect(outcome).toEqual(Result.fail(new SlashCommandNotFound({ command: 'implement' })));
   expect(calls).toHaveLength(2);
 });
 
