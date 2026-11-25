@@ -13,10 +13,10 @@ export class StrategyRuntimeError extends Data.TaggedError('StrategyRuntimeError
   readonly step: number;
   readonly failure: StepFailure;
   readonly session?: string;
-  readonly reason?: string;
+  readonly agentReason?: string;
 }> {
   override get message(): string {
     const failure = `strategy failure: step ${this.step}, ${this.failure}`;
-    return this.reason === undefined ? failure : `${failure}: ${this.reason}`;
+    return this.agentReason === undefined ? failure : `${failure}: ${this.agentReason}`;
   }
 }

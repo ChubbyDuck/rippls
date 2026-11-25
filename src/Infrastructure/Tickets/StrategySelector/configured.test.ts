@@ -222,12 +222,12 @@ test('a failed step holds the session of its last run, for a Harness error and f
   );
 });
 
-test("a verdict other than pass carries the Agent's own reason, from its final message without the signal, on one line", async () => {
+test("a verdict other than pass carries the Agent's own reason: the last paragraph of its final message without the signal, on one line", async () => {
   const { harness } = harnessOf(() =>
     Effect.succeed({
       completionSignal: 'VERDICT:FAIL',
       session: 'session-failing',
-      finalMessage: 'Ticket 12 blocks this one\nand is not done.\n\nVERDICT:FAIL',
+      finalMessage: 'I read the ticket and the code.\n\nTicket 12 blocks this one\nand is not done.\n\nVERDICT:FAIL',
     })
   );
 

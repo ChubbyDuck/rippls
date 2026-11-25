@@ -368,7 +368,7 @@ export const StrategiesFileConfig = recordOfKnownNames('Strategy', StrategyName,
 
 export type StrategiesConfig = typeof StrategiesFileConfig.Type;
 
-// The prompt of the Default Strategy: the order of the ticket loop, in one session.
+// The prompt of the Default Strategy: the order of the `loop` command's prompt, in one session.
 // It is plain prose and names no skill, so it works in a repository with nothing
 // installed. The Engine moves the ticket to done after the session, so the prompt
 // never does.
@@ -399,7 +399,7 @@ Steps, in this order:
 4. Fix the findings of the review, and verify. A finding that stays unfixed goes in the commit message with its reason, and in the Run Log only as a Question or a Follow-up.
 5. Run the end-to-end suite once, when the completion gate calls for it on this change. Fix every failure it finds, verify, rerun the failing tests until they pass, then run the whole suite once more. If a failure resists, commit your work, and fail with the reason.
 6. Commit everything that is left with a conventional commit message. Git ignores RUN_LOG, so no commit carries it. The step is done when \`git status\` shows no changes.
-7. Tick the acceptance criteria that are met in TICKET_PATH, and commit that change when Git tracks the file. Leave the file where it is: Rippls moves it to DONE_TICKET_PATH once the session passes.
+7. Tick the acceptance criteria that are met in TICKET_PATH, and commit that change when Git tracks the file. Leave the file where it is: Rippls moves it to DONE_TICKET_PATH once the session passes. When TICKET_PATH is empty, the ticket has no file: there is nothing to tick, and the step is done.
 
 The session passes only when every step is done and the tree is clean.
 

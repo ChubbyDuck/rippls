@@ -534,14 +534,15 @@ not accept the done report, the Engine escalates the ticket and halts the run:
    the Agent SDK does). In either Workspace, a failed session that the Harness tells
    makes the Engine print `claude --resume <session>` and the Workspace to run it
    in. The reason
-   is `check failure`,
+   is `base commit failure` (Git could not read HEAD in the Workspace before the
+   session), `check failure`,
    `commit failure`, `done report failure`, or, for a failed Strategy, the step that failed, by its position,
    and how its last run failed:
    - `strategy failure: step 2, Harness error`
    - `strategy failure: step 2, time limit reached`
    - `strategy failure: step 2, verdict other than pass`
    - `strategy failure: step 1, verdict other than pass: ticket 12 blocks this one and is not done`,
-     with the Agent's own reason from its final message, on one line
+     with the Agent's own reason: the last paragraph of its final message, on one line
 2. It reports the escalation to the Source.
 3. It releases the Claim once the Source has accepted the report. When the report fails,
    the Claim stays, and the exit that follows the halt reports the escalation again.
@@ -927,8 +928,9 @@ strategies: {
   [Claude on the Agent SDK](#claude-on-the-agent-sdk)).
 - **Verdict.** With `verdict: true`, the Engine appends an instruction to print a pass
   or a fail signal at the end, with the reason before a fail, and reads the signal back.
-  Anything but the pass signal, no signal included, fails the step, and the Agent's
-  final message without the signal, on one line, joins the reason of the Escalation.
+  Anything but the pass signal, no signal included, fails the step, and the last
+  paragraph of the Agent's final message, without the signal and on one line, joins the
+  reason of the Escalation.
   Your prompt only has to say what to judge.
 
 After each step's prompt the Engine appends the facts it arranged: the Agent is in the

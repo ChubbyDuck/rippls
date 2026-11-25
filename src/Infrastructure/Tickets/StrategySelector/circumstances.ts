@@ -12,4 +12,4 @@ export const VERDICT_FAIL = 'VERDICT:FAIL';
 
 export const verdictInstruction =
   `When you finish, print exactly "${VERDICT_PASS}" if the work passes this step. ` +
-  `Otherwise, give the reason in your final message, then print exactly "${VERDICT_FAIL}".`;
+  `Otherwise, end your final message with the reason in one paragraph, then print exactly "${VERDICT_FAIL}".`;

@@ -42,11 +42,11 @@ export class WorktreeManager extends Context.Service<
       readonly command: string;
       readonly timeLimit: Duration.Input;
     }) => Effect.Effect<CommandRun, WorktreeCommandError>;
+    // The commit HEAD names in the worktree, or none before its first commit.
+    readonly head: (worktree: Pick<Worktree, 'path'>) => Effect.Effect<Option.Option<string>, WorktreeCommandError>;
     // The paths of the worktree with an uncommitted change, untracked files that Git
     // does not ignore included; none when it is clean. In place, the untracked files
     // under the tickets folder do not count.
-    // The commit HEAD names in the worktree, or none before its first commit.
-    readonly head: (worktree: Pick<Worktree, 'path'>) => Effect.Effect<Option.Option<string>, WorktreeCommandError>;
     readonly changedPaths: (
       worktree: Pick<Worktree, 'path'>
     ) => Effect.Effect<ReadonlyArray<string>, WorktreeCommandError>;

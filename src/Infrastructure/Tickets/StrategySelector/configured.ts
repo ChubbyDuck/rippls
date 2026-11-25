@@ -26,15 +26,18 @@ const optionsOf = (step: StrategyStep, ticket: Ticket, index: number): HarnessRu
   ...(step.verdict === true ? { completionSignal: [VERDICT_PASS, VERDICT_FAIL] } : {}),
 });
 
-// The Agent's own reason for a verdict other than pass: its final message without
-// the signals, on one line. None when the message says nothing else.
+// The Agent's own reason for a verdict other than pass: the last paragraph of its
+// final message without the signals, on one line, as the verdict instruction asks.
+// A summary of the work before it stays out of the Escalation. None when the
+// message says nothing else.
 const agentReasonOf = (finalMessage: string | undefined): string | undefined => {
-  const reason = (finalMessage ?? '')
-    .replaceAll(VERDICT_PASS, ' ')
-    .replaceAll(VERDICT_FAIL, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return reason === '' ? undefined : reason;
+  const paragraphs = (finalMessage ?? '')
+    .replaceAll(VERDICT_PASS, '')
+    .replaceAll(VERDICT_FAIL, '')
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
+    .filter((paragraph) => paragraph !== '');
+  return paragraphs.at(-1);
 };
 
 // One step: a Harness run within the time limit and, for a verdict step, the pass
@@ -44,12 +47,12 @@ const agentReasonOf = (finalMessage: string | undefined): string | undefined => 
 // than pass the Agent's own reason. A slash command that the session does not list
 // fails the step at once, as it is: no retry would find it.
 const runStep = (step: StrategyStep, ticket: Ticket, harness: Harness, facts: PromptFacts, index: number) => {
-  const failed = (failure: StepFailure, session?: string, reason?: string) =>
+  const failed = (failure: StepFailure, session?: string, agentReason?: string) =>
     new StrategyRuntimeError({
       step: index + 1,
       failure,
       ...(session === undefined ? {} : { session }),
-      ...(reason === undefined ? {} : { reason }),
+      ...(agentReason === undefined ? {} : { agentReason }),
     });
   const run = harness
     .run(promptOf(step, ticket, harness, facts), optionsOf(step, ticket, index))

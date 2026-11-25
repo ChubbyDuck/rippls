@@ -3675,3 +3675,37 @@ test('runEngine sends the commit prompt once to a tree that the Default Strategy
   expect([...ledger.done]).toEqual([id(1)]);
   expect(ledger.escalated.size).toBe(0);
 });
+
+test('runEngine escalates with base commit failure, and runs no Agent, when it cannot read the commit HEAD names in the Workspace', async () => {
+  const ledger = makeLedgerMemory();
+  const messages: string[] = [];
+  const sessions: Session[] = [];
+  const unreadableHead = Layer.succeed(WorktreeManager, {
+    prepareProject: () => Effect.succeed({ path: '/repo', branch: 'trunk', retained: false }),
+    prepareTicket: () => Effect.succeed({ path: '/repo', branch: 'trunk', retained: false }),
+    runCommand: () => Effect.die('runCommand should not be called'),
+    head: () => Effect.fail(new WorktreeCommandError()),
+    changedPaths: () => Effect.succeed([]),
+    mergeAndClose: () => Effect.void,
+  });
+  const layer = Layer.mergeAll(
+    fakeSource([sampleTicket(1)]).layer,
+    Layer.succeed(HarnessSelector, { select: Effect.succeed(recordingSessions(sessions)) }),
+    shippedStrategies,
+    unreadableHead,
+    Layer.succeed(Console.Console, capturingConsole(messages))
+  );
+
+  const error = await Effect.runPromise(
+    executeEngine({ project }).pipe(
+      Random.withSeed('test'),
+      Effect.provide(Layer.mergeAll(EngineStartupTest, ledger.layer, layer)),
+      Effect.flip
+    )
+  );
+
+  expect(error).toEqual(new EngineHalted({ ticketId: id(1), reason: 'base commit failure' }));
+  expect(messages).toContain(`Ticket ${id(1)} -- implementation could not read the commit HEAD names in its Workspace`);
+  expect(ledger.escalated.get(id(1))).toEqual(Escalation.make({ ticket: id(1), reason: 'base commit failure', attempts: 1 }));
+  expect(sessions).toEqual([]);
+});

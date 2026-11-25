@@ -12,7 +12,7 @@ import {
 } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import { fallbackHitl, Hitl } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Hitl';
 import { Marker } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Marker';
-import type { TicketFile as LocatedTicketFile } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketFile';
+import type { TicketFile } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketFile';
 import { formatTicketId, parseTicketId, type TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import { detailOf, UnreadableTicket } from '~/Core/Tickets/Domain/Entities/UnreadableTicket/entity';
 import type { TicketEvent } from '~/Core/Tickets/Domain/Events/TicketEvent';
@@ -65,7 +65,7 @@ const findFileForId = (files: readonly string[], id: number): string | undefined
  * path, and its folder, which is those directories without `done` segments. A
  * file in a `done/` is done; its folder is the one it had before it was done.
  */
-type TicketFile = {
+type QueueFile = {
   readonly name: string;
   readonly number: number;
   readonly directories: readonly string[];
@@ -73,7 +73,7 @@ type TicketFile = {
   readonly inDone: boolean;
 };
 
-const ticketFileOf = (relative: readonly string[]): TicketFile | undefined => {
+const ticketFileOf = (relative: readonly string[]): QueueFile | undefined => {
   const name = relative.at(-1);
   const number = name === undefined ? undefined : idFromFilename(name);
   if (name === undefined || number === undefined) {
@@ -90,7 +90,7 @@ const ticketFileOf = (relative: readonly string[]): TicketFile | undefined => {
 };
 
 // The path of a ticket file below the tickets folder, with `/` between segments.
-const pathOf = ({ directories, name }: Pick<TicketFile, 'directories' | 'name'>): string =>
+const pathOf = ({ directories, name }: Pick<QueueFile, 'directories' | 'name'>): string =>
   [...directories, name].join('/');
 
 const MARKDOWN_FILE = /\.md$/;
@@ -283,7 +283,7 @@ const emptyAsMissing = (value: unknown): unknown => (value === null ? undefined 
 
 // Why a ticket file is unreadable, with the detail of what failed.
 const unreadableFile =
-  (file: TicketFile) =>
+  (file: QueueFile) =>
   (reason: UnreadableTicket['reason']) =>
   (detail: string): UnreadableTicket =>
     UnreadableTicket.make({ name: pathOf(file), id: ticketIdIn(file.folder.join('/'), file.number), reason, detail });
@@ -300,7 +300,7 @@ const unreadableFile =
  * parsed, or an invalid value for a known hint, makes the file unreadable. A
  * ticket in a `done/` is done.
  */
-const fileToTicket = (text: string, file: TicketFile, fallbacks: TicketFallbacks): Result.Result<Ticket, UnreadableTicket> => {
+const fileToTicket = (text: string, file: QueueFile, fallbacks: TicketFallbacks): Result.Result<Ticket, UnreadableTicket> => {
   const folder = file.folder.join('/');
   const id = ticketIdIn(folder, file.number);
   const unreadable = unreadableFile(file);
@@ -333,7 +333,7 @@ export const doneMoveMessage = (ticket: TicketId): string => `chore: move ticket
 
 // The processing order: the tickets that are not done, then those in a `done/`,
 // each by folder, then by number, lowest first.
-const sortByFolderAndNumber = (files: readonly TicketFile[]): TicketFile[] =>
+const sortByFolderAndNumber = (files: readonly QueueFile[]): QueueFile[] =>
   [...files].sort(
     (left, right) =>
       Number(left.inDone) - Number(right.inDone) ||
@@ -368,7 +368,7 @@ export const TicketSourceFolderLive = Layer.effect(
 
       // The Ticket a file reads as, or why it is unreadable, as when it cannot be
       // read from disk.
-      const readTicket = (file: TicketFile): Effect.Effect<Result.Result<Ticket, UnreadableTicket>> =>
+      const readTicket = (file: QueueFile): Effect.Effect<Result.Result<Ticket, UnreadableTicket>> =>
         fs.readFileString(path.join(dir, ...file.directories, file.name)).pipe(
           Effect.match({
             onFailure: (error) => Result.fail(unreadableFile(file)('file cannot be read')(detailOf(error.message))),
@@ -580,11 +580,11 @@ export const TicketSourceFolderLive = Layer.effect(
       // Worktree, and in the tickets folder otherwise. In place, both are the same.
       // A file in `done/` already is where it is. A file that cannot be found, or a
       // folder that cannot be read, gives none.
-      const locate = (ticket: TicketId, worktree: Worktree): Effect.Effect<Option.Option<LocatedTicketFile>> =>
+      const locate = (ticket: TicketId, worktree: Worktree): Effect.Effect<Option.Option<TicketFile>> =>
         Effect.gen(function* () {
           const found = yield* fileOf(ticket);
           if (Option.isNone(found)) {
-            return Option.none<LocatedTicketFile>();
+            return Option.none<TicketFile>();
           }
           const { folder, name, inDone } = found.value;
           const inWorkspace = inRepository === undefined ? undefined : path.join(worktree.path, inRepository);
@@ -593,7 +593,7 @@ export const TicketSourceFolderLive = Layer.effect(
           const base = there ? inWorkspace : dir;
           const donePath = path.join(base, folder, DONE, name);
           return Option.some({ path: inDone ? donePath : path.join(base, folder, name), donePath });
-        }).pipe(Effect.orElseSucceed(() => Option.none<LocatedTicketFile>()));
+        }).pipe(Effect.orElseSucceed(() => Option.none<TicketFile>()));
 
       return { getOneBy, getManyBy, getUnreadable, report, reportDone, locate };
     })
