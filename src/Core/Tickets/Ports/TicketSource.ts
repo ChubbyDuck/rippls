@@ -1,6 +1,7 @@
-import { Context, type Effect } from 'effect';
+import { Context, type Effect, type Option } from 'effect';
 
 import type { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
+import type { TicketFile } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketFile';
 import type { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import type { UnreadableTicket } from '~/Core/Tickets/Domain/Entities/UnreadableTicket/entity';
 import type { TicketEvent } from '~/Core/Tickets/Domain/Events/TicketEvent';
@@ -48,5 +49,12 @@ export class TicketSource extends Context.Service<
      * returns what the Source does once that merge succeeds.
      */
     readonly reportDone: (ticket: TicketId, worktree: Worktree) => Effect.Effect<AfterMerge, TicketEventNotReported>;
+    /**
+     * The file of a ticket, as the Agents in its Workspace reach it: in the Workspace
+     * when the file is there, as Git puts a tracked queue in a Ticket Worktree, and in
+     * the tickets folder otherwise. None for a Source that keeps no files, or a file
+     * that cannot be found.
+     */
+    readonly locate: (ticket: TicketId, worktree: Worktree) => Effect.Effect<Option.Option<TicketFile>>;
   }
 >()('rippls/Core/Tickets/Ports/TicketSource') {}

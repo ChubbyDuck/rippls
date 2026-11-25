@@ -95,6 +95,8 @@ const engine = Command.make(
     concurrency: Flag.integer('concurrency').pipe(Flag.withSchema(Concurrency), Flag.withDefault(1)),
     // A run is a Drain unless it is a Watch. Only a Watch has an idle timeout.
     watch: Flag.boolean('watch').pipe(Flag.withDefault(false)),
+    // The prompts tell each session to skip verify and the end-to-end run.
+    skipVerify: Flag.boolean('skip-verify').pipe(Flag.withDefault(false)),
     idleTimeout: Flag.string('idle-timeout').pipe(
       Flag.withSchema(Schema.DurationFromString),
       Flag.withFallbackConfig(idleTimeoutConfig),
@@ -113,7 +115,7 @@ const engine = Command.make(
     source: Flag.choice('source', TicketSourceTag.literals).pipe(Flag.optional),
     project: Flag.string('project').pipe(Flag.withSchema(Project), Flag.optional),
   }),
-  Command.withHandler(({ source, project, limit, concurrency, watch, idleTimeout, pollInterval }) =>
+  Command.withHandler(({ source, project, limit, concurrency, watch, skipVerify, idleTimeout, pollInterval }) =>
     Effect.gen(function* () {
       const config = yield* EngineConfig;
       const located = yield* locatedSourceFor(source);
@@ -134,6 +136,7 @@ const engine = Command.make(
         pollInterval,
         check,
         commit,
+        skipVerify,
       }).pipe(Effect.provide(Layer.mergeAll(ticketSource, worktreeManager, runLog)));
     })
   )

@@ -1,5 +1,5 @@
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { ConfigProvider, Effect, FileSystem, Layer, Path, Schema } from 'effect';
+import { ConfigProvider, Effect, FileSystem, Layer, Option, Path, Schema } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/unstable/process';
 import { expect, test } from 'vitest';
 
@@ -126,6 +126,45 @@ test('preparing a ticket on a detached HEAD returns the Repository Root on HEAD'
   );
 
   expect(prepared.worktree).toEqual({ path: prepared.root, branch: 'HEAD', retained: false });
+});
+
+test('head is the commit HEAD names in the Repository Root, and none before the first commit', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { root, tickets } = yield* repositoryWith('tracked');
+      const unborn = yield* fs.realPath(yield* fs.makeTempDirectory({ prefix: 'engine-in-place-unborn-' }));
+      yield* git(unborn, ['init', '-b', 'trunk']);
+      return {
+        head: yield* (yield* managerIn(root, tickets)).head({ path: root }),
+        expected: yield* git(root, ['rev-parse', 'HEAD']),
+        unborn: yield* (yield* managerIn(unborn)).head({ path: unborn }),
+      };
+    })
+  );
+
+  expect(result.head).toEqual(Option.some(result.expected));
+  expect(result.unborn).toEqual(Option.none());
+});
+
+test('the folder Source locates a ticket in place in the tickets folder, with its done path, tracked or not', async () => {
+  for (const queue of ['tracked', 'untracked'] as const) {
+    const result = await run(
+      Effect.gen(function* () {
+        const { root, tickets } = yield* repositoryWith(queue);
+        const worktree = yield* (yield* managerIn(root, tickets)).prepareTicket({ id: ticketId });
+        const located = yield* TicketSource.pipe(
+          Effect.flatMap((source) => source.locate(ticketId, worktree)),
+          Effect.provide(folderSourceIn(root, tickets))
+        );
+        return { tickets, located };
+      })
+    );
+
+    expect(result.located).toEqual(
+      Option.some({ path: `${result.tickets}/${ticketFile}`, donePath: `${result.tickets}/done/${ticketFile}` })
+    );
+  }
 });
 
 test('merge and close changes nothing: no commit, no branch, and the tree as it was', async () => {

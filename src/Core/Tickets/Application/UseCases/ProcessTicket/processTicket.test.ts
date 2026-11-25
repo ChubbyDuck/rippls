@@ -1,4 +1,4 @@
-import { Console, Effect, Layer, Result, Schema } from 'effect';
+import { Console, Effect, Layer, Option, Result, Schema } from 'effect';
 import { expect, test } from 'vitest';
 
 import { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
@@ -36,6 +36,10 @@ const ticketFields = {
 const ticket = Ticket.create(ticketFields);
 const engine = Schema.decodeSync(EngineId)('standalone');
 const runnerId = Schema.decodeSync(RunnerId)('standalone:0');
+
+// The path of the Run Log that the prompts name.
+const runLog = '/repo/.agents/run-logs/2026-11-25T08-30-12.md';
+
 const projectWorktree = { path: '/repo/.sandcastle/worktrees/test', branch: 'test' };
 // As the Worktree Manager does, the fake names the branch of a Ticket Worktree
 // from the ticket identity with the characters unsafe in a branch name replaced.
@@ -48,6 +52,7 @@ const recordingWorktrees = (closed: string[] = []) =>
     prepareProject: () => Effect.succeed(projectWorktree),
     prepareTicket: ({ id }) => Effect.succeed(ticketWorktreeOf(id)),
     runCommand: () => Effect.die('runCommand should not be called'),
+    head: () => Effect.succeed(Option.none()),
     changedPaths: () => Effect.succeed([]),
     mergeAndClose: (worktree) =>
       Effect.sync(() => {
@@ -72,7 +77,7 @@ const withClaims = <A, E, R>(services: Layer.Layer<A, E, R>) =>
   );
 
 test('processTicket can be reused independently with the services supplied by each caller', () => {
-  const work = processTicket({ ticket, runnerId });
+  const work = processTicket({ ticket, runnerId, runLog });
 
   for (const name of ['first-harness', 'second-harness']) {
     const events: string[] = [];
@@ -93,6 +98,7 @@ test('processTicket can be reused independently with the services supplied by ea
         getOneBy: () => Effect.succeed(ticket),
         getUnreadable: Effect.succeed([]),
         getManyBy: () => Effect.succeed([]),
+        locate: () => Effect.succeed(Option.none()),
         reportDone: (id) =>
           Effect.sync(() => {
             events.push('report done');
@@ -148,6 +154,7 @@ test('processTicket runs a ticket that omits project', () => {
       getOneBy: () => Effect.succeed(withoutProject),
       getUnreadable: Effect.succeed([]),
       getManyBy: () => Effect.succeed([]),
+      locate: () => Effect.succeed(Option.none()),
       reportDone: (id) =>
         Effect.sync(() => {
           doneReported.push(id);
@@ -166,7 +173,7 @@ test('processTicket runs a ticket that omits project', () => {
   );
 
   expect(
-    Effect.runSync(processTicket({ ticket: withoutProject, runnerId }).pipe(Effect.provide(withClaims(services))))
+    Effect.runSync(processTicket({ ticket: withoutProject, runnerId, runLog }).pipe(Effect.provide(withClaims(services))))
   ).toBeUndefined();
   expect(doneReported).toEqual([withoutProject.id]);
 });
@@ -187,6 +194,7 @@ const failingServices = (
       getOneBy: () => Effect.succeed(ticket),
       getUnreadable: Effect.succeed([]),
       getManyBy: () => Effect.succeed([]),
+      locate: () => Effect.succeed(Option.none()),
       reportDone: (id) =>
         Effect.sync(() => {
           doneReported.push(id);
@@ -215,7 +223,7 @@ test('processTicket escalates the ticket in the Ledger with the failed step as t
   );
 
   const halt = Effect.runSync(
-    processTicket({ ticket, runnerId }).pipe(
+    processTicket({ ticket, runnerId, runLog }).pipe(
       Effect.provide(Layer.merge(services, ledger.layer)),
       Effect.flip
     )
@@ -244,7 +252,7 @@ test('processTicket keeps the escalation and the Claim, logs the failed report, 
   );
 
   const halt = Effect.runSync(
-    processTicket({ ticket, runnerId }).pipe(
+    processTicket({ ticket, runnerId, runLog }).pipe(
       Effect.provide(Layer.mergeAll(services, ledger.layer, Layer.succeed(Console.Console, capturing))),
       Effect.flip
     )
@@ -274,6 +282,7 @@ test('processTicket propagates a missing strategy and does not mark the ticket d
       getOneBy: () => Effect.fail(new TicketNotFound()),
       getUnreadable: Effect.succeed([]),
       getManyBy: () => Effect.succeed([]),
+      locate: () => Effect.succeed(Option.none()),
       reportDone: (id) =>
         Effect.sync(() => {
           doneReported.push(id);
@@ -288,7 +297,7 @@ test('processTicket propagates a missing strategy and does not mark the ticket d
   );
 
   expect(
-    Effect.runSync(processTicket({ ticket, runnerId }).pipe(Effect.provide(withClaims(services)), Effect.flip))
+    Effect.runSync(processTicket({ ticket, runnerId, runLog }).pipe(Effect.provide(withClaims(services)), Effect.flip))
   ).toBe(failure);
   expect(doneReported).toEqual([]);
 });
@@ -316,6 +325,7 @@ const ticketRepoIgnoringReads = Layer.succeed(TicketSource, {
   getOneBy: () => Effect.succeed(ticket),
   getUnreadable: Effect.succeed([]),
   getManyBy: () => Effect.succeed([]),
+  locate: () => Effect.succeed(Option.none()),
   reportDone: () => Effect.succeed(Effect.void),
   report: () => Effect.void,
 });
@@ -338,6 +348,7 @@ test('processTicket hands the strategy a harness bound to the ticket worktree', 
       getOneBy: () => Effect.succeed(withoutProject),
       getUnreadable: Effect.succeed([]),
       getManyBy: () => Effect.succeed([]),
+      locate: () => Effect.succeed(Option.none()),
       reportDone: () => Effect.succeed(Effect.void),
       report: () => Effect.void,
     }),
@@ -345,7 +356,7 @@ test('processTicket hands the strategy a harness bound to the ticket worktree', 
     WorktreeManagerNoop
   );
 
-  Effect.runSync(processTicket({ ticket: withoutProject, runnerId }).pipe(Effect.provide(withClaims(services))));
+  Effect.runSync(processTicket({ ticket: withoutProject, runnerId, runLog }).pipe(Effect.provide(withClaims(services))));
 
   expect(cwds).toEqual(['/repo/.sandcastle/worktrees/ticket-folder-1']);
 });
@@ -362,7 +373,7 @@ test('processTicket hands the strategy a harness bound to the ticket worktree of
     WorktreeManagerNoop
   );
 
-  Effect.runSync(processTicket({ ticket, runnerId }).pipe(Effect.provide(withClaims(services))));
+  Effect.runSync(processTicket({ ticket, runnerId, runLog }).pipe(Effect.provide(withClaims(services))));
 
   expect(cwds).toEqual(['/repo/.sandcastle/worktrees/ticket-folder-1']);
 });
@@ -391,6 +402,7 @@ test('two tickets that name the same project run in distinct ticket worktrees', 
       },
       getUnreadable: Effect.succeed([]),
       getManyBy: () => Effect.succeed([]),
+      locate: () => Effect.succeed(Option.none()),
       reportDone: () => Effect.succeed(Effect.void),
       report: () => Effect.void,
     }),
@@ -398,8 +410,8 @@ test('two tickets that name the same project run in distinct ticket worktrees', 
     recordingWorktrees()
   );
 
-  Effect.runSync(processTicket({ ticket: first, runnerId }).pipe(Effect.provide(withClaims(services))));
-  Effect.runSync(processTicket({ ticket: second, runnerId }).pipe(Effect.provide(withClaims(services))));
+  Effect.runSync(processTicket({ ticket: first, runnerId, runLog }).pipe(Effect.provide(withClaims(services))));
+  Effect.runSync(processTicket({ ticket: second, runnerId, runLog }).pipe(Effect.provide(withClaims(services))));
 
   expect(cwds).toEqual(['/repo/.sandcastle/worktrees/ticket-folder-1', '/repo/.sandcastle/worktrees/ticket-folder-2']);
 });
@@ -425,7 +437,7 @@ test('processTicket closes the ticket worktree after a successful strategy', () 
     recordingWorktrees(closed)
   );
 
-  Effect.runSync(processTicket({ ticket, runnerId }).pipe(Effect.provide(withClaims(services))));
+  Effect.runSync(processTicket({ ticket, runnerId, runLog }).pipe(Effect.provide(withClaims(services))));
 
   expect(closed).toEqual(['/repo/.sandcastle/worktrees/ticket-folder-1']);
 });
@@ -451,7 +463,7 @@ test('processTicket retains the ticket worktree when the strategy fails', () => 
     recordingWorktrees(closed)
   );
 
-  Effect.runSync(processTicket({ ticket, runnerId }).pipe(Effect.provide(withClaims(services)), Effect.flip));
+  Effect.runSync(processTicket({ ticket, runnerId, runLog }).pipe(Effect.provide(withClaims(services)), Effect.flip));
 
   expect(closed).toEqual([]);
 });
@@ -471,6 +483,7 @@ test('a project-worktree create failure is retried once and then halts without e
       getOneBy: () => Effect.succeed(ticket),
       getUnreadable: Effect.succeed([]),
       getManyBy: () => Effect.succeed([]),
+      locate: () => Effect.succeed(Option.none()),
       reportDone: (id) =>
         Effect.sync(() => {
           doneReported.push(id);
@@ -492,13 +505,14 @@ test('a project-worktree create failure is retried once and then halts without e
       },
       prepareTicket: () => Effect.die('prepareTicket should not be called'),
       runCommand: () => Effect.die('runCommand should not be called'),
+      head: () => Effect.succeed(Option.none()),
       changedPaths: () => Effect.succeed([]),
       mergeAndClose: () => Effect.die('mergeAndClose should not be called'),
     })
   );
 
   const halt = Effect.runSync(
-    processTicket({ ticket, runnerId }).pipe(Effect.provide(withClaims(services)), Effect.flip)
+    processTicket({ ticket, runnerId, runLog }).pipe(Effect.provide(withClaims(services)), Effect.flip)
   );
 
   expect(halt).toBeInstanceOf(EngineHalted);
@@ -528,6 +542,7 @@ test.each([
         prepareProject: () => Effect.succeed(projectWorktree),
         prepareTicket: () => Effect.die('prepareTicket should not be called'),
         runCommand: () => Effect.die('runCommand should not be called'),
+        head: () => Effect.succeed(Option.none()),
         changedPaths: () => Effect.die('changedPaths should not be called'),
         mergeAndClose: () => Effect.die('mergeAndClose should not be called'),
         [failing]: () =>
@@ -539,7 +554,7 @@ test.each([
     );
 
     const halt = Effect.runSync(
-      processTicket({ ticket, runnerId }).pipe(Effect.provide(Layer.merge(services, ledger.layer)), Effect.flip)
+      processTicket({ ticket, runnerId, runLog }).pipe(Effect.provide(Layer.merge(services, ledger.layer)), Effect.flip)
     );
 
     expect(halt).toEqual(new EngineHalted({ ticketId: ticket.id, reason: unexpected.message }));
@@ -567,12 +582,13 @@ test('a project-worktree create failure that succeeds on retry processes the tic
       },
       prepareTicket: ({ id }) => Effect.succeed(ticketWorktreeOf(id)),
       runCommand: () => Effect.die('runCommand should not be called'),
+      head: () => Effect.succeed(Option.none()),
       changedPaths: () => Effect.succeed([]),
       mergeAndClose: () => Effect.void,
     })
   );
 
-  Effect.runSync(processTicket({ ticket, runnerId }).pipe(Effect.provide(withClaims(services))));
+  Effect.runSync(processTicket({ ticket, runnerId, runLog }).pipe(Effect.provide(withClaims(services))));
 
   expect(attempts).toBe(2);
   expect(cwds).toEqual(['/repo/.sandcastle/worktrees/ticket-folder-1']);
@@ -594,6 +610,7 @@ test('a ticket-worktree close failure is retried once and then halts with no don
       getOneBy: () => Effect.succeed(ticket),
       getUnreadable: Effect.succeed([]),
       getManyBy: () => Effect.succeed([]),
+      locate: () => Effect.succeed(Option.none()),
       reportDone: (id) =>
         Effect.sync(() => {
           doneReported.push(id);
@@ -612,6 +629,7 @@ test('a ticket-worktree close failure is retried once and then halts with no don
       prepareProject: () => Effect.succeed(projectWorktree),
       prepareTicket: ({ id }) => Effect.succeed(ticketWorktreeOf(id)),
       runCommand: () => Effect.die('runCommand should not be called'),
+      head: () => Effect.succeed(Option.none()),
       changedPaths: () => Effect.succeed([]),
       mergeAndClose: () => {
         attempts += 1;
@@ -621,7 +639,7 @@ test('a ticket-worktree close failure is retried once and then halts with no don
   );
 
   const halt = Effect.runSync(
-    processTicket({ ticket, runnerId }).pipe(Effect.provide(Layer.merge(services, ledger.layer)), Effect.flip)
+    processTicket({ ticket, runnerId, runLog }).pipe(Effect.provide(Layer.merge(services, ledger.layer)), Effect.flip)
   );
 
   expect(halt).toBeInstanceOf(EngineHalted);
@@ -661,7 +679,7 @@ test('processTicket logs the preparation of a Ticket Worktree with the branch th
     Layer.succeed(Console.Console, capturing)
   );
 
-  Effect.runSync(processTicket({ ticket: inFeatureFolder, runnerId }).pipe(Effect.provide(services)));
+  Effect.runSync(processTicket({ ticket: inFeatureFolder, runnerId, runLog }).pipe(Effect.provide(services)));
 
   expect(logged).toContain(
     'Ticket folder:auth/1 -- implementation works in its Workspace on branch ticket-folder-auth-1 at /repo/.sandcastle/worktrees/ticket-folder-auth-1'
@@ -679,7 +697,7 @@ test('processTicket names its Runner in the Claim and releases the Claim once th
     })
   );
 
-  Effect.runSync(processTicket({ ticket, runnerId }).pipe(Effect.provide(Layer.merge(services, ledger.layer))));
+  Effect.runSync(processTicket({ ticket, runnerId, runLog }).pipe(Effect.provide(Layer.merge(services, ledger.layer))));
 
   expect(seen).toEqual([Claim.make({ ticket: ticket.id, engine, process: 1, host: 'memory', runner: runnerId })]);
   expect(ledger.claims.has(ticket.id)).toBe(false);
@@ -705,6 +723,7 @@ test('a done report that fails escalates the ticket, merges nothing, and records
         Effect.sync(() => {
           reported.push(event);
         }),
+      locate: () => Effect.succeed(Option.none()),
       reportDone: (id) => Effect.fail(new TicketEventNotReported({ ticketId: id, event: 'done' })),
     }),
     Layer.succeed(StrategySelector, {
@@ -714,7 +733,7 @@ test('a done report that fails escalates the ticket, merges nothing, and records
   );
 
   const halt = Effect.runSync(
-    processTicket({ ticket, runnerId }).pipe(
+    processTicket({ ticket, runnerId, runLog }).pipe(
       Effect.provide(Layer.merge(services, ledger.layer)),
       Effect.flip
     )

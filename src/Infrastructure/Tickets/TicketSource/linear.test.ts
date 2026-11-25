@@ -740,6 +740,7 @@ const linearEngineLayer = (
       prepareProject: (project) => Effect.succeed({ path: `/repo/.sandcastle/worktrees/${project}`, branch: project }),
       prepareTicket: () => Effect.succeed({ path: '/repo/.sandcastle/worktrees/ticket', branch: 'ticket' }),
       runCommand: () => Effect.die('runCommand should not be called'),
+      head: () => Effect.succeed(Option.none()),
       changedPaths: () => Effect.succeed([]),
       mergeAndClose: () => Effect.void,
     }),

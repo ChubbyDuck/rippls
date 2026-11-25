@@ -1,4 +1,4 @@
-import { Console, Effect, Layer, Schema } from 'effect';
+import { Console, Effect, Layer, Option, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 
 import { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
@@ -48,6 +48,7 @@ const fakeSource = (tickets: readonly Ticket[], unreadable: readonly UnreadableT
     getManyBy: (query) => Effect.sync(() => read(query)),
     getUnreadable: Effect.succeed(unreadable),
     report: () => Effect.void,
+    locate: () => Effect.succeed(Option.none()),
     reportDone: () => Effect.succeed(Effect.void),
   });
 };

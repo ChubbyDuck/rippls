@@ -2,14 +2,14 @@ import { ConfigProvider, Duration, Effect, Fiber, Layer, Option, Result } from '
 import { TestClock } from 'effect/testing';
 import { expect, test } from 'vitest';
 
-import { defaultStrategies, engineConfigProvider, type StrategyStep } from '~/Core/Shared/Domain/EngineConfig';
+import { defaultStrategies, defaultStrategyPrompt, engineConfigProvider, type StrategyStep } from '~/Core/Shared/Domain/EngineConfig';
 import { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRuntimeError';
 import { SlashCommandNotFound } from '~/Core/Shared/Domain/Exceptions/SlashCommandNotFound';
 import type { Harness, HarnessRunOptions, HarnessRunResult } from '~/Core/Shared/Ports/Harness';
 import { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import { formatTicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
-import { StrategyNotFound } from '~/Core/Tickets/Domain/Exceptions/StrategyNotFound';
 import { StrategyRuntimeError } from '~/Core/Tickets/Domain/Exceptions/StrategyRuntimeError';
+import type { PromptFacts } from '~/Core/Tickets/Domain/Services/promptTemplate';
 import { StrategySelector } from '~/Core/Tickets/Ports/StrategySelector';
 
 import { verdictInstruction, worktreeCircumstances } from './circumstances';
@@ -23,6 +23,14 @@ const ticket = Ticket.create({
   blockedBy: [],
   body: 'BODY',
 });
+
+// What the Engine arranged for the session.
+const facts: PromptFacts = {
+  file: { path: '/repo/.agents/tickets/07-green.md', donePath: '/repo/.agents/tickets/done/07-green.md' },
+  baseCommit: 'abc1234',
+  runLog: '/repo/.agents/run-logs/2026-11-25T08-30-12.md',
+  skipVerify: false,
+};
 
 type Handler = (
   prompt: string,
@@ -55,7 +63,7 @@ const verdicts = (signals: (string | undefined)[]): Handler => {
 };
 
 const run = (steps: readonly StrategyStep[], harness: Harness) =>
-  Effect.runPromise(configuredStrategy('implementation', steps).run(ticket, harness));
+  Effect.runPromise(configuredStrategy('implementation', steps).run(ticket, harness, facts));
 
 // The reason of the Escalation that a failed Strategy causes.
 const reasonOf = (outcome: Result.Result<void, StrategyRuntimeError | SlashCommandNotFound>) =>
@@ -160,7 +168,7 @@ test('the time limit ends a step, which then counts as failed', async () => {
         { prompt: 'Judge.', verdict: true, timeLimit: Duration.minutes(10), retries: 1 },
         { prompt: 'After.' },
       ])
-        .run(ticket, harness)
+        .run(ticket, harness, facts)
         .pipe(Effect.forkChild);
       yield* TestClock.adjust('10 minutes');
       yield* TestClock.adjust('10 minutes');
@@ -214,12 +222,39 @@ test('a failed step holds the session of its last run, for a Harness error and f
   );
 });
 
+test("a verdict other than pass carries the Agent's own reason, from its final message without the signal, on one line", async () => {
+  const { harness } = harnessOf(() =>
+    Effect.succeed({
+      completionSignal: 'VERDICT:FAIL',
+      session: 'session-failing',
+      finalMessage: 'Ticket 12 blocks this one\nand is not done.\n\nVERDICT:FAIL',
+    })
+  );
+
+  const outcome = await run([{ prompt: 'Judge.', verdict: true }], harness);
+
+  expect(reasonOf(outcome)).toEqual(
+    Option.some('strategy failure: step 1, verdict other than pass: Ticket 12 blocks this one and is not done.')
+  );
+});
+
+test('a prompt refers to the facts of the session', async () => {
+  const { harness, calls } = harnessOf(succeeding);
+
+  await run([{ prompt: '{{ticketPath}} {{donePath}} {{baseCommit}} {{runLog}} {{skipVerify}}' }], harness);
+
+  expect(calls[0]?.prompt).toBe(
+    '/repo/.agents/tickets/07-green.md /repo/.agents/tickets/done/07-green.md abc1234 ' +
+      `/repo/.agents/run-logs/2026-11-25T08-30-12.md false\n\n${worktreeCircumstances}`
+  );
+});
+
 // Selects the Strategy of a Ticket Kind and runs it, so the test sees its prompts.
 const selectAndRun = (entries: Record<string, unknown>, kind: Ticket['kind']) => {
   const { harness, calls } = harnessOf(verdicts(['VERDICT:PASS']));
   return Effect.runPromise(
     StrategySelector.use((selector) => selector.select(kind)).pipe(
-      Effect.tap((strategy) => strategy.run(ticket, harness)),
+      Effect.tap((strategy) => strategy.run(ticket, harness, facts)),
       Effect.map((strategy) => ({ name: strategy.name, prompts: calls.map((call) => call.prompt) })),
       Effect.provide(StrategySelectorLive.pipe(Layer.provide(ConfigProvider.layer(engineConfigProvider(entries))))),
       Effect.result
@@ -227,42 +262,80 @@ const selectAndRun = (entries: Record<string, unknown>, kind: Ticket['kind']) =>
   );
 };
 
-test('with no Strategies configured, the defaults run: implement and a verdict for implementation, one step for research and task', async () => {
-  const implementation = Result.getOrThrow(await selectAndRun({}, 'implementation'));
-  const research = Result.getOrThrow(await selectAndRun({}, 'research'));
-  const task = Result.getOrThrow(await selectAndRun({}, 'task'));
+const kinds = ['implementation', 'research', 'prototype', 'grilling', 'task'] as const;
 
-  expect(implementation.name).toBe('implementation');
-  expect(implementation.prompts).toHaveLength(2);
-  expect(implementation.prompts[1]).toContain(verdictInstruction);
-  expect(research.prompts).toHaveLength(1);
-  expect(task.prompts).toHaveLength(1);
-  for (const prompt of [...implementation.prompts, ...research.prompts, ...task.prompts]) {
-    expect(prompt).toContain('Ticket folder:7: Deliver a green ticket\n\nBODY');
+test('with no Strategies configured, every Ticket Kind runs the Default Strategy: one verdict step', async () => {
+  for (const kind of kinds) {
+    const selected = Result.getOrThrow(await selectAndRun({}, kind));
+
+    expect(selected.name).toBe('default');
+    expect(selected.prompts).toHaveLength(1);
+    expect(selected.prompts[0]).toContain(verdictInstruction);
+    expect(selected.prompts[0]).toContain('Ticket folder:7: Deliver a green ticket\n\nBODY');
   }
 });
 
-test('no prompt in the default Strategies starts with a slash command', () => {
+test('the prompt of the Default Strategy names the ticket, its done path, the base commit, and the Run Log', async () => {
+  const [prompt] = Result.getOrThrow(await selectAndRun({}, 'implementation')).prompts;
+
+  expect(prompt).toContain('- TICKET_PATH: /repo/.agents/tickets/07-green.md');
+  expect(prompt).toContain('- DONE_TICKET_PATH: /repo/.agents/tickets/done/07-green.md');
+  expect(prompt).toContain('- BASE_COMMIT: abc1234');
+  expect(prompt).toContain('- RUN_LOG: /repo/.agents/run-logs/2026-11-25T08-30-12.md');
+  expect(prompt).toContain('- SKIP_VERIFY: false');
+  expect(prompt).toContain('Append under a `## folder:7 — Deliver a green ticket` heading');
+});
+
+test('the prompt of the Default Strategy takes the steps of the loop in order, and leaves the move to done to Rippls', () => {
+  const order = [
+    '1. Implement the acceptance criteria in the ticket, and verify.',
+    '2. Commit the implementation',
+    '3. Review every commit since BASE_COMMIT',
+    '4. Fix the findings of the review, and verify.',
+    '5. Run the end-to-end suite once',
+    '6. Commit everything that is left',
+    '7. Tick the acceptance criteria that are met in TICKET_PATH',
+  ].map((step) => defaultStrategyPrompt.indexOf(step));
+
+  expect(order).not.toContain(-1);
+  expect(order).toEqual([...order].sort((left, right) => left - right));
+  expect(defaultStrategyPrompt).toContain('Rippls moves it to DONE_TICKET_PATH once the session passes');
+  expect(defaultStrategyPrompt).toContain('{{verify}}');
+  for (const kind of ['**Question:**', '**Follow-up:**']) {
+    expect(defaultStrategyPrompt).toContain(kind);
+  }
+});
+
+test('no prompt in the default Strategies starts with a slash command or names a skill', () => {
   const steps = Object.values(defaultStrategies).flat();
 
   expect(steps.length).toBeGreaterThan(0);
   for (const step of steps) {
     expect(step.prompt.trimStart()).not.toMatch(/^\//);
+    expect(step.prompt).not.toMatch(/\bskill\b|\s\/[a-z-]+\s/);
     expect(step.prompts).toBeUndefined();
   }
 });
 
-test('a configured Strategy for a Ticket Kind replaces the default for that Kind and keeps the others', async () => {
-  const strategies = { implementation: [{ prompt: '/tdd {{id}}' }] };
+test('strategies.default overrides the Default Strategy, and a Ticket Kind\'s own Strategy wins for that Kind', async () => {
+  const strategies = { default: [{ prompt: '/implement {{ticketPath}}' }], research: [{ prompt: 'Research {{id}}.' }] };
 
   const implementation = Result.getOrThrow(await selectAndRun({ strategies }, 'implementation'));
   const research = Result.getOrThrow(await selectAndRun({ strategies }, 'research'));
 
-  expect(implementation.prompts).toEqual([`/tdd folder:7\n\n${worktreeCircumstances}`]);
-  expect(research.prompts).toEqual(Result.getOrThrow(await selectAndRun({}, 'research')).prompts);
+  expect(implementation).toEqual({
+    name: 'default',
+    prompts: [`/implement /repo/.agents/tickets/07-green.md\n\n${worktreeCircumstances}`],
+  });
+  expect(research).toEqual({ name: 'research', prompts: [`Research folder:7.\n\n${worktreeCircumstances}`] });
 });
 
-test('a Ticket Kind with no Strategy fails with StrategyNotFound', async () => {
-  expect(await selectAndRun({}, 'prototype')).toEqual(Result.fail(new StrategyNotFound({ kind: 'prototype' })));
-  expect(await selectAndRun({ strategies: { grilling: [{ prompt: 'Grill.' }] } }, 'grilling')).toSatisfy(Result.isSuccess);
+test('a Ticket Kind\'s own Strategy keeps the Default Strategy for the other Kinds', async () => {
+  const strategies = { implementation: [{ prompt: '/tdd {{id}}' }] };
+
+  const implementation = Result.getOrThrow(await selectAndRun({ strategies }, 'implementation'));
+  const task = Result.getOrThrow(await selectAndRun({ strategies }, 'task'));
+
+  expect(implementation.prompts).toEqual([`/tdd folder:7\n\n${worktreeCircumstances}`]);
+  expect(task).toEqual(Result.getOrThrow(await selectAndRun({}, 'task')));
 });

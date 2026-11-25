@@ -13,4 +13,9 @@ export type ProcessTicketCommand = {
   // Whether every Harness run of the ticket prints its session live in the
   // terminal. Off unless the Engine turns it on.
   readonly live?: boolean;
+  // The absolute path of the run's Run Log, which the prompts tell the session.
+  readonly runLog: string;
+  // Whether the prompts tell the session to skip verify and the end-to-end run.
+  // Off unless the run sets it.
+  readonly skipVerify?: boolean;
 };

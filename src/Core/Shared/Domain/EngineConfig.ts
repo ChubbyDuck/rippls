@@ -357,49 +357,64 @@ export const StrategyStep = Schema.Struct({
 
 export type StrategyStep = typeof StrategyStep.Type;
 
-// A Strategy is the steps it runs, in order, for the Ticket Kind it is configured for.
-export const StrategiesFileConfig = recordOfKnownNames('Ticket Kind', TicketKind, Schema.NonEmptyArray(StrategyStep));
+// The name of a Strategy: `default`, the Default Strategy, or a Ticket Kind, whose
+// own Strategy wins over the default for that Kind.
+export const StrategyName = Schema.Literals(['default', ...TicketKind.literals]);
+
+export type StrategyName = typeof StrategyName.Type;
+
+// A Strategy is the steps it runs, in order, under its name.
+export const StrategiesFileConfig = recordOfKnownNames('Strategy', StrategyName, Schema.NonEmptyArray(StrategyStep));
 
 export type StrategiesConfig = typeof StrategiesFileConfig.Type;
 
-const ticketText = 'Ticket {{id}}: {{title}}\n\n{{body}}';
+// The prompt of the Default Strategy: the order of the ticket loop, in one session.
+// It is plain prose and names no skill, so it works in a repository with nothing
+// installed. The Engine moves the ticket to done after the session, so the prompt
+// never does.
+export const defaultStrategyPrompt = `This session is one Ticket of an unattended Rippls run. Implement the single ticket below, whose file is TICKET_PATH.
 
-// The Strategies Rippls ships. They are plain prose and name no skill, so they work
-// in a repository with nothing installed. A Kind with no Strategy is not processed.
+Parameters:
+- TICKET_PATH: {{ticketPath}}
+- DONE_TICKET_PATH: {{donePath}}
+- BASE_COMMIT: {{baseCommit}}
+- RUN_LOG: {{runLog}}
+- SKIP_VERIFY: {{skipVerify}}
+
+Rules of the run:
+- You are running unattended: there is no one to answer questions. Make reasonable decisions instead of asking, and record them in the commit message. A decision that only the owner can confirm also goes in the Run Log, as a Question.
+- Work on this ticket only. If it cannot be done now (it needs a person during the work, or a ticket that blocks it is not yet done), change nothing, and fail with the reason.
+- {{verify}}
+
+Run Log: RUN_LOG is what the owner reads by hand after the run, so it holds only what needs the owner. Append under a \`## {{id}} — {{title}}\` heading (create the file and the heading if missing), one bullet per item:
+- \`**Question:**\` a decision that only the owner can make, which the ticket, its spec, and the code do not settle. Give the options, and the one this session took.
+- \`**Follow-up:**\` a defect or a gap this session found and left unfixed. Name the concrete failure (the inputs or the state, and what goes wrong), and why it is outside this ticket.
+Record everything else in a commit message of this ticket, with its reason: a decision you made and kept, a departure from the ticket that you can justify, a review finding you judged not worth fixing. A ticket with no Question and no Follow-up adds nothing to the Run Log.
+The Run Log is the one place for follow-up work, because the run takes every ticket that is ready.
+
+Steps, in this order:
+1. Implement the acceptance criteria in the ticket, and verify.
+2. Commit the implementation with a conventional commit message. TICKET_PATH stays unticked and in place.
+3. Review every commit since BASE_COMMIT, so the review covers every commit of this ticket, against the plan or spec that the ticket references.
+4. Fix the findings of the review, and verify. A finding that stays unfixed goes in the commit message with its reason, and in the Run Log only as a Question or a Follow-up.
+5. Run the end-to-end suite once, when the completion gate calls for it on this change. Fix every failure it finds, verify, rerun the failing tests until they pass, then run the whole suite once more. If a failure resists, commit your work, and fail with the reason.
+6. Commit everything that is left with a conventional commit message. Git ignores RUN_LOG, so no commit carries it. The step is done when \`git status\` shows no changes.
+7. Tick the acceptance criteria that are met in TICKET_PATH, and commit that change when Git tracks the file. Leave the file where it is: Rippls moves it to DONE_TICKET_PATH once the session passes.
+
+The session passes only when every step is done and the tree is clean.
+
+Ticket {{id}}: {{title}}
+
+{{body}}`;
+
+// The Strategies Rippls ships: the Default Strategy alone, one verdict step, which
+// every Ticket Kind without a Strategy of its own runs.
 export const defaultStrategies: StrategiesConfig = {
-  implementation: [
-    {
-      prompt:
-        'Implement the ticket below. Do the work it describes so that each of its acceptance criteria is met, ' +
-        'and leave the work in this worktree.\n\n' +
-        ticketText,
-    },
-    {
-      prompt:
-        'An earlier step implemented the ticket below in this worktree. Judge that work against each of the ' +
-        "ticket's acceptance criteria: look for the evidence of each in the code and its tests, and run the " +
-        "repository's checks where they help. A criterion with no evidence is not met. " +
-        'Where a criterion is not met, complete the work so that it is, then judge again.\n\n' +
-        ticketText,
-      timeLimit: Duration.minutes(10),
-      retries: 1,
-      verdict: true,
-    },
-  ],
-  research: [
-    {
-      prompt:
-        'Do the research the ticket below asks for, and leave its findings in this worktree.\n\n' + ticketText,
-    },
-  ],
-  task: [
-    {
-      prompt: 'Carry out the task the ticket below describes, and leave its work in this worktree.\n\n' + ticketText,
-    },
-  ],
+  default: [{ prompt: defaultStrategyPrompt, verdict: true }],
 };
 
-// A Strategy configured for a Ticket Kind replaces the default for that Kind whole.
+// A Strategy configured under a name replaces the shipped one of that name whole:
+// `default` replaces the Default Strategy, and a Ticket Kind gets a Strategy of its own.
 export const strategiesConfig: Config.Config<StrategiesConfig> = Config.schema(
   StrategiesFileConfig,
   'strategies'

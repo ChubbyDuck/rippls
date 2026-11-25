@@ -56,8 +56,10 @@ const runTickets = Effect.fnUntraced(function* ({
   pollInterval = defaultPollInterval,
   check,
   commit,
+  skipVerify,
 }: SettledRun) {
   const root = yield* RepositoryRoot;
+  const runLog = yield* RunLog;
   // In place needs no worktrees directory.
   if (workspace === 'worktree') {
     yield* ensureWorktreesWritable(root);
@@ -99,7 +101,15 @@ const runTickets = Effect.fnUntraced(function* ({
           (runner) =>
             Effect.gen(function* () {
               yield* Console.log(`${ticket.label} is taken into the runner ${runner.id}`);
-              yield* processTicket({ ticket, runnerId: runner.id, check, commit, live });
+              yield* processTicket({
+                ticket,
+                runnerId: runner.id,
+                check,
+                commit,
+                live,
+                runLog: runLog.path,
+                ...(skipVerify === undefined ? {} : { skipVerify }),
+              });
             }).pipe(
               // The end line comes on every exit, an interrupt included.
               Effect.ensuring(Console.log(`${ticket.label} leaves the runner ${runner.id}`)),

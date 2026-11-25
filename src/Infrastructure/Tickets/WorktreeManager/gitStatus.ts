@@ -1,4 +1,4 @@
-import { Effect } from 'effect';
+import { Effect, Option } from 'effect';
 import { ChildProcess, type ChildProcessSpawner } from 'effect/unstable/process';
 
 import { WorktreeCommandError } from '~/Core/Tickets/Domain/Exceptions/WorktreeCommandError';
@@ -32,3 +32,11 @@ export const changesIn = (spawner: ChildProcessSpawner.ChildProcessSpawner['Serv
       Effect.map(changesOf),
       Effect.mapError(() => new WorktreeCommandError())
     );
+
+// The commit HEAD names in the directory, or none before its first commit, when
+// `git rev-parse` prints nothing.
+export const headIn = (spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], directory: string) =>
+  spawner.string(ChildProcess.make('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: directory })).pipe(
+    Effect.map((output) => Option.liftPredicate(output.trim(), (commit) => commit !== '')),
+    Effect.mapError(() => new WorktreeCommandError())
+  );

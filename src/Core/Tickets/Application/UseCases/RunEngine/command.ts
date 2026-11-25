@@ -20,4 +20,6 @@ export type RunEngineCommand = {
   readonly check?: CheckConfig;
   // The commit prompt and its model demand, for a Workspace left dirty after the check.
   readonly commit?: CommitConfig;
+  // Whether the prompts tell each session to skip verify and the end-to-end run.
+  readonly skipVerify?: boolean;
 };

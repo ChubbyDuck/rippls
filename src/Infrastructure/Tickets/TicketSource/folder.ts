@@ -12,6 +12,7 @@ import {
 } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import { fallbackHitl, Hitl } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Hitl';
 import { Marker } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Marker';
+import type { TicketFile as LocatedTicketFile } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketFile';
 import { formatTicketId, parseTicketId, type TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import { detailOf, UnreadableTicket } from '~/Core/Tickets/Domain/Entities/UnreadableTicket/entity';
 import type { TicketEvent } from '~/Core/Tickets/Domain/Events/TicketEvent';
@@ -357,6 +358,14 @@ export const TicketSourceFolderLive = Layer.effect(
     Effect.map(({ fs, path, spawner, root, dir, kind, hitl }) => {
       const fallbacks: TicketFallbacks = { kind, hitl };
 
+      // The tickets folder relative to the Repository Root, or none for a folder
+      // outside it, which no Workspace holds.
+      const relativeQueue = path.relative(root, dir);
+      const inRepository =
+        relativeQueue === '..' || relativeQueue.startsWith(`..${path.sep}`) || path.isAbsolute(relativeQueue)
+          ? undefined
+          : relativeQueue;
+
       // The Ticket a file reads as, or why it is unreadable, as when it cannot be
       // read from disk.
       const readTicket = (file: TicketFile): Effect.Effect<Result.Result<Ticket, UnreadableTicket>> =>
@@ -540,8 +549,7 @@ export const TicketSourceFolderLive = Layer.effect(
             return Option.none<FileInFolder>();
           }
           const { folder, name } = file.value;
-          const inRepository = path.relative(root, dir);
-          if (inRepository === '..' || inRepository.startsWith(`..${path.sep}`) || path.isAbsolute(inRepository)) {
+          if (inRepository === undefined) {
             return Option.some({ folder, name });
           }
           const from = path.join(inRepository, folder, name);
@@ -567,7 +575,27 @@ export const TicketSourceFolderLive = Layer.effect(
           Effect.mapError(notReported(ticket))
         );
 
-      return { getOneBy, getManyBy, getUnreadable, report, reportDone };
+      // The ticket's file and its place in the `done/` of its folder, in the
+      // Workspace when the file is there, as a tracked queue is in a Ticket
+      // Worktree, and in the tickets folder otherwise. In place, both are the same.
+      // A file in `done/` already is where it is. A file that cannot be found, or a
+      // folder that cannot be read, gives none.
+      const locate = (ticket: TicketId, worktree: Worktree): Effect.Effect<Option.Option<LocatedTicketFile>> =>
+        Effect.gen(function* () {
+          const found = yield* fileOf(ticket);
+          if (Option.isNone(found)) {
+            return Option.none<LocatedTicketFile>();
+          }
+          const { folder, name, inDone } = found.value;
+          const inWorkspace = inRepository === undefined ? undefined : path.join(worktree.path, inRepository);
+          const there =
+            inWorkspace !== undefined && (yield* fs.exists(path.join(inWorkspace, folder, inDone ? DONE : '', name)));
+          const base = there ? inWorkspace : dir;
+          const donePath = path.join(base, folder, DONE, name);
+          return Option.some({ path: inDone ? donePath : path.join(base, folder, name), donePath });
+        }).pipe(Effect.orElseSucceed(() => Option.none<LocatedTicketFile>()));
+
+      return { getOneBy, getManyBy, getUnreadable, report, reportDone, locate };
     })
   )
 );

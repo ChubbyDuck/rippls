@@ -1,4 +1,4 @@
-import { Effect, Layer, Schema } from 'effect';
+import { Effect, Layer, Option, Schema } from 'effect';
 import { expect, test } from 'vitest';
 
 import { Project } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Project';
@@ -20,6 +20,7 @@ test('a use case obtains a project worktree from WorktreeManager', () => {
       }),
     prepareTicket: () => Effect.die('prepareTicket should not be called'),
     runCommand: () => Effect.die('runCommand should not be called'),
+    head: () => Effect.succeed(Option.none()),
     changedPaths: () => Effect.die('changedPaths should not be called'),
     mergeAndClose: () => Effect.die('mergeAndClose should not be called'),
   });
@@ -46,6 +47,7 @@ test('a use case obtains a ticket worktree from WorktreeManager', () => {
         return worktree;
       }),
     runCommand: () => Effect.die('runCommand should not be called'),
+    head: () => Effect.succeed(Option.none()),
     changedPaths: () => Effect.die('changedPaths should not be called'),
     mergeAndClose: () => Effect.die('mergeAndClose should not be called'),
   });
@@ -68,6 +70,7 @@ test('a use case closes a ticket worktree through WorktreeManager', () => {
     prepareProject: () => Effect.die('prepareProject should not be called'),
     prepareTicket: () => Effect.die('prepareTicket should not be called'),
     runCommand: () => Effect.die('runCommand should not be called'),
+    head: () => Effect.succeed(Option.none()),
     changedPaths: () => Effect.die('changedPaths should not be called'),
     mergeAndClose: (value) =>
       Effect.sync(() => {

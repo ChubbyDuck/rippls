@@ -45,9 +45,10 @@ its own way.
 
 The **Strategy Selector** chooses the procedure for a Ticket, while the
 **Harness Selector** chooses the coding integration. A Ticket Kind describes the work; a Strategy
-describes how to perform it. Each Ticket Kind has one configured Strategy, named after
-it, unless config gives it none. Ticket Processing owns claiming, the check, the commit,
-completion, and escalation across Strategies.
+describes how to perform it. A Ticket Kind that config gives a Strategy of its own runs
+that one, named after it; every other Kind runs the **Default Strategy**. Ticket
+Processing owns claiming, the check, the commit, completion, and escalation across
+Strategies.
 
 The **Workspace** is where all Agents for one Ticket perform its work: **in place**, in
 the Repository Root itself (the default), or in a **Ticket Worktree** (see
@@ -223,13 +224,10 @@ from the default implies nothing: a bare note is HITL `yes`. For a folder where 
 file is ready, set `defaultHitl: 'no'` on the folder Source (see
 [Folder Source](#folder-source)).
 
-Each kind runs the Strategy configured for it (see [Strategies](#strategies)). By
-default `implementation` runs an implement step and then a verdict step, and `research`
-and an unattended `task` run one step. The Engine makes sure the work of every kind is
-committed (see [Commit prompt](#commit-prompt)). `prototype` and `grilling` have no
-default Strategy; they imply `hitl: yes`, so the Engine does not claim them unless a
-ticket states `hitl: no`, and then the run stops with an error unless config gives the
-kind a Strategy.
+Every kind runs the Default Strategy unless config gives the kind a Strategy of its own
+(see [Strategies](#strategies)). The Engine makes sure the work of every kind is
+committed (see [Commit prompt](#commit-prompt)). `prototype` and `grilling` imply
+`hitl: yes`, so the Engine does not claim them unless a ticket states `hitl: no`.
 
 ## Running the Engine
 
@@ -252,6 +250,9 @@ Common flags:
   when it ends (`leaves the runner`).
 - `--watch` keeps the run polling while Idle, instead of ending it (a Watch rather than a
   Drain).
+- `--skip-verify` tells each session to skip the verify step and the end-to-end run: it
+  swaps the verify instruction of the prompts (`{{verify}}`, see
+  [Strategies](#strategies)), so a docs-only queue runs fast.
 - `--idle-timeout <duration>` ends a Watch after continuous Idle time. Default: none, so a
   Watch runs until it is stopped. A Drain ignores it.
 - `--poll-interval <duration>` controls empty-poll delay. Default: `10 seconds`.
@@ -338,7 +339,7 @@ prints the Run Log with its entry count, if an Agent wrote one:
 ```text
 Run Log at /repo/.agents/run-logs/2026-11-25T18-24-50.123Z.md, with 2 entries:
 
-## 04-add-the-status-line.md
+## folder:4 — Add the status line
 
 - **Question:** keep the `--short` flag or drop it? Kept it.
 - **Follow-up:** the status line wraps at 80 columns.
@@ -378,7 +379,7 @@ place` for a ticket of the in-place Workspace, with the session of the Agent tha
 failed when the Escalation holds one. For a
 failed Strategy, the reason names the step that failed, by its position in the
 Strategy, and how it failed: a Harness error, its time limit, or a verdict other than
-pass. A blocked
+pass, followed by the Agent's own reason when its final message gives one. A blocked
 ticket shows which of its blockers are open and which cannot be resolved; any other
 ticket that is not done shows the blockers that cannot be resolved. After the
 tickets, every unreadable file, folder, or Issue is listed with its reason, under its
@@ -539,6 +540,8 @@ not accept the done report, the Engine escalates the ticket and halts the run:
    - `strategy failure: step 2, Harness error`
    - `strategy failure: step 2, time limit reached`
    - `strategy failure: step 2, verdict other than pass`
+   - `strategy failure: step 1, verdict other than pass: ticket 12 blocks this one and is not done`,
+     with the Agent's own reason from its final message, on one line
 2. It reports the escalation to the Source.
 3. It releases the Claim once the Source has accepted the report. When the report fails,
    the Claim stays, and the exit that follows the halt reports the escalation again.
@@ -819,8 +822,10 @@ commit: {
 ```
 
 - **Prompt.** A template that can refer to the ticket with `{{id}}` (its identity),
-  `{{title}}`, `{{body}}`, and `{{project}}`. `{{project}}` is empty for a ticket
-  without a Project. Any other `{{…}}` stays as written. Unset, the prompt asks in
+  `{{title}}`, `{{body}}`, and `{{project}}`, and to its session with `{{ticketPath}}`,
+  `{{donePath}}`, `{{baseCommit}}`, `{{runLog}}`, `{{skipVerify}}`, and `{{verify}}`
+  (see [Strategies](#strategies)). `{{project}}` is empty for a ticket without a
+  Project. Any other `{{…}}` stays as written. Unset, the prompt asks in
   plain prose to commit all work in the worktree with a conventional commit message
   that names the ticket.
 - **Model.** The model demand of the commit run, with `tier` (`low`, `mid`, or
@@ -831,32 +836,49 @@ commit: {
 ### Strategies
 
 A Strategy is a named list of steps. The Strategy Selector picks the Strategy of a
-ticket by its kind, and the Engine sends each step's prompt to the Harness in turn, in
-the same Ticket Worktree. Each step is a separate Harness invocation, so each creates a
-new **Agent**; the **Runner** stays the same throughout Ticket Processing.
+ticket by its kind: the kind's own Strategy when config gives it one, and the **Default
+Strategy** otherwise. The Engine sends each step's prompt to the Harness in turn, in the
+same Workspace. Each step is a separate Harness invocation, so each creates a new
+**Agent**; the **Runner** stays the same throughout Ticket Processing.
 
-Out of the box Rippls names no skill, so it works in a repository with nothing
-installed. The default Strategies are plain prose:
+The Default Strategy is one verdict step: one session that works through the ticket in
+the order of the ticket loop. Its prompt is plain prose and names no skill, so it works
+in a repository with nothing installed. It tells the session that it runs unattended,
+decides on its own and records its decisions in commit messages, and works on this
+ticket only. Its steps, in order:
 
-- `implementation`: an implement step, then a verdict step that judges the work against
-  the ticket's acceptance criteria, with a ten-minute limit and one retry.
-- `research`: one step that does the research the ticket asks for.
-- `task`: one step that carries out the task.
+1. Implement the acceptance criteria and verify with the repository's completion gate,
+   leaving out the end-to-end suite.
+2. Commit.
+3. Review every commit since the base commit against the plan or spec the ticket names.
+4. Fix the findings and verify. A finding left unfixed goes in a commit message with its
+   reason.
+5. Run the end-to-end suite once, when the completion gate calls for it; fix failures
+   and run it again.
+6. Commit everything that is left.
+7. Tick the acceptance criteria that are met.
 
-A Strategy you configure for a kind replaces the default for that kind whole; the other
-defaults stay. A name under `strategies` that is not a Ticket Kind, such as
-`implementaton`, is a config error that names it and the valid kinds, so a typo never
-leaves the default Strategy in place. A kind with no Strategy, such as `prototype` unless
-you configure one, stops the run with an error when a ticket of it is taken.
+The session fails with a reason when the ticket needs a person, when a blocker is not
+done, or when an end-to-end failure resists; the Escalation's reason holds the Agent's
+own reason. It writes Questions and Follow-ups to the [Run Log](#the-run-log), under a
+heading for the ticket. It does not move the ticket: the Engine moves it to `done/`
+after the session passes.
 
-This example drives `implementation` with skills:
+`strategies.default` replaces the Default Strategy whole, and a Strategy under a kind's
+name gives that kind a Strategy of its own; the Default Strategy stays for every other
+kind. A name under `strategies` that is neither `default` nor a Ticket Kind, such as
+`implementaton`, is a config error that names it and the valid names, so a typo never
+leaves the Default Strategy in place. A Default Strategy in the user config, such as one
+that calls your own skills, applies to every repository.
+
+This example replaces the Default Strategy with skills, and gives `research` its own:
 
 ```ts
 strategies: {
-  implementation: [
+  default: [
     {
-      prompt: 'Use the implement skill on ticket {{id}}: {{title}}\n\n{{body}}',
-      prompts: { Claude: '/implement {{body}}' },
+      prompt: 'Implement the ticket at {{ticketPath}}, then review every commit since {{baseCommit}}.\n\n{{body}}',
+      prompts: { Claude: '/implement {{ticketPath}} BASE_COMMIT: {{baseCommit}} RUN_LOG: {{runLog}}' },
       model: { tier: 'high' },
     },
     {
@@ -867,12 +889,25 @@ strategies: {
       verdict: true,
     },
   ],
+  research: [{ prompt: 'Do the research the ticket below asks for.\n\n{{body}}' }],
 },
 ```
 
-- **Prompt.** A template over the ticket, as the [commit prompt](#commit-prompt) is:
-  `{{id}}`, `{{title}}`, `{{body}}`, and `{{project}}`. Include `{{body}}`: the Engine
-  tells the Agent that the ticket text is in the prompt.
+- **Prompt.** A template over the ticket and its session:
+  - `{{id}}`, `{{title}}`, `{{body}}`, and `{{project}}`, as the
+    [commit prompt](#commit-prompt) has. Include `{{body}}`: the Engine tells the Agent
+    that the ticket text is in the prompt.
+  - `{{ticketPath}}` and `{{donePath}}`: the absolute path of the ticket's file, and of
+    its place in the `done/` of its folder. In a Ticket Worktree they point into the
+    worktree when Git put the file there, and into the tickets folder otherwise. They
+    are empty for a Linear Issue.
+  - `{{baseCommit}}`: the commit HEAD named in the Workspace before the session, which a
+    review of the ticket's own commits starts from. It is empty before the first commit.
+  - `{{runLog}}`: the absolute path of the run's [Run Log](#the-run-log).
+  - `{{skipVerify}}`: `true` with `--skip-verify`, and `false` otherwise.
+  - `{{verify}}`: the verify instruction. It runs the repository's completion gate
+    without the end-to-end suite; `--skip-verify` swaps it for one that skips verify and
+    the end-to-end run.
 - **Prompt per Harness.** `prompts` gives a prompt for one Harness by its name (`Codex`,
   `Cursor`, `Claude`, or `OpenCode`). When the selected Harness has one, it is sent in
   place of `prompt`. Any other name, such as `Claud`, is a config error that names it
@@ -891,12 +926,15 @@ strategies: {
   step and gets no retry: the run halts without an Escalation (see
   [Claude on the Agent SDK](#claude-on-the-agent-sdk)).
 - **Verdict.** With `verdict: true`, the Engine appends an instruction to print a pass
-  or a fail signal at the end, and reads the signal back. Anything but the pass signal,
-  no signal included, fails the step. Your prompt only has to say what to judge.
+  or a fail signal at the end, with the reason before a fail, and reads the signal back.
+  Anything but the pass signal, no signal included, fails the step, and the Agent's
+  final message without the signal, on one line, joins the reason of the Escalation.
+  Your prompt only has to say what to judge.
 
 After each step's prompt the Engine appends the facts it arranged: the Agent is in the
-ticket's Workspace, and the ticket text is in the prompt. No Strategy sends a commit command: after the check command, the Engine sends
-the [commit prompt](#commit-prompt) when the work is not committed yet.
+ticket's Workspace, and the ticket text is in the prompt. No Strategy has to send a
+commit command: after the check command, the Engine sends the
+[commit prompt](#commit-prompt) once when the work is not committed yet.
 
 ### Runtime defaults and tracing
 

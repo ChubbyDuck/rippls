@@ -4,7 +4,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/unstable/process';
 import { WorktreeCreationError } from '~/Core/Tickets/Domain/Exceptions/WorktreeCreationError';
 import { type Worktree, WorktreeManager } from '~/Core/Tickets/Ports/WorktreeManager';
 
-import { changesIn } from './gitStatus';
+import { changesIn, headIn } from './gitStatus';
 import { runCommandWith } from './runCommand';
 
 // The in-place Workspace: every Ticket's work happens in the Repository Root itself
@@ -56,6 +56,7 @@ export const WorktreeManagerInPlaceLive = (repositoryRoot: string, ticketsDir?: 
         prepareTicket: () => current,
         mergeAndClose: () => Effect.void,
         runCommand: runCommandWith(spawner),
+        head: (worktree) => headIn(spawner, worktree.path),
         // The changes `git status` lists, but the untracked files under the tickets
         // folder.
         changedPaths: (worktree) =>

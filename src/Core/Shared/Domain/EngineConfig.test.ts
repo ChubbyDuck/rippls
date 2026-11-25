@@ -14,6 +14,7 @@ import {
   defaultFixPrompt,
   defaultPollInterval,
   defaultStrategies,
+  defaultStrategyPrompt,
   engineConfig,
   EngineConfigSchema,
   engineConfigProvider,
@@ -621,20 +622,13 @@ test('strategiesConfig reads a step with only a prompt', () => {
   ]);
 });
 
-test('strategiesConfig has the default Strategies unless set: implement and a verdict for implementation, one step for research and task', () => {
+test('strategiesConfig has the Default Strategy alone unless set: one verdict step, with no Strategy of any Ticket Kind', () => {
   expect(Effect.runSync(loadStrategies({}))).toEqual(defaultStrategies);
   expect(Effect.runSync(loadStrategies({ strategies: {} }))).toEqual(defaultStrategies);
-  expect(Object.keys(defaultStrategies).toSorted()).toEqual(['implementation', 'research', 'task']);
-  const [implement, verdict] = defaultStrategies.implementation!;
-  expect(implement!.verdict).toBeUndefined();
-  expect(verdict).toMatchObject({ verdict: true, timeLimit: Duration.minutes(10), retries: 1 });
-  expect(verdict!.prompt).toContain('acceptance criteria');
-  expect(defaultStrategies.implementation).toHaveLength(2);
-  expect(defaultStrategies.research).toHaveLength(1);
-  expect(defaultStrategies.task).toHaveLength(1);
+  expect(defaultStrategies).toEqual({ default: [{ prompt: defaultStrategyPrompt, verdict: true }] });
 });
 
-test('strategiesConfig replaces the default Strategy of a configured Ticket Kind and keeps the other defaults', () => {
+test('strategiesConfig gives a configured Ticket Kind a Strategy of its own and keeps the Default Strategy', () => {
   const strategies = Effect.runSync(
     loadStrategies({ strategies: { implementation: [{ prompt: 'Build it.' }], grilling: [{ prompt: 'Grill me.' }] } })
   );
@@ -644,6 +638,14 @@ test('strategiesConfig replaces the default Strategy of a configured Ticket Kind
     implementation: [{ prompt: 'Build it.' }],
     grilling: [{ prompt: 'Grill me.' }],
   });
+});
+
+test('strategiesConfig replaces the Default Strategy whole with strategies.default', () => {
+  const strategies = Effect.runSync(
+    loadStrategies({ strategies: { default: [{ prompt: '/implement {{ticketPath}}' }, { prompt: 'Judge.', verdict: true }] } })
+  );
+
+  expect(strategies).toEqual({ default: [{ prompt: '/implement {{ticketPath}}' }, { prompt: 'Judge.', verdict: true }] });
 });
 
 test('strategiesConfig rejects an empty Strategy, a step without a prompt, negative retries, and a bad time limit', () => {
@@ -667,23 +669,23 @@ test('strategiesConfig rejects an unknown Harness name in prompts, and names the
   );
 });
 
-test('strategiesConfig rejects an unknown Ticket Kind, and names the valid ones', () => {
+test('strategiesConfig rejects a name that is neither default nor a Ticket Kind, and names the valid ones', () => {
   const message = Effect.runSync(
     loadStrategies({ strategies: { implementaton: [{ prompt: 'Build it.' }] } }).pipe(Effect.flip)
   ).cause.message;
 
   expect(message).toBe(
-    'Unknown Ticket Kind "implementaton"; expected one of "implementation", "research", "prototype", "grilling", "task"\n' +
+    'Unknown Strategy "implementaton"; expected one of "default", "implementation", "research", "prototype", "grilling", "task"\n' +
       '  at ["strategies"]["implementaton"]'
   );
 });
 
-test('EngineConfigSchema rejects an unknown Harness name in prompts and an unknown Ticket Kind', () => {
+test('EngineConfigSchema rejects an unknown Harness name in prompts and an unknown Strategy', () => {
   const messageOf = (strategies: unknown) =>
     Effect.runSync(
       Schema.decodeUnknownEffect(EngineConfigSchema)({ harnesses: [{ name: 'Claude' }], strategies }).pipe(Effect.flip)
     ).message;
 
   expect(messageOf({ task: [{ prompt: 'Do it.', prompts: { Claud: '/do-it' } }] })).toContain('Unknown Harness "Claud"');
-  expect(messageOf({ implementaton: [{ prompt: 'Build it.' }] })).toContain('Unknown Ticket Kind "implementaton"');
+  expect(messageOf({ implementaton: [{ prompt: 'Build it.' }] })).toContain('Unknown Strategy "implementaton"');
 });

@@ -1,5 +1,5 @@
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { Console, ConfigProvider, Effect, FileSystem, Layer, Path, Result, Schema } from 'effect';
+import { ConfigProvider, Console, Effect, FileSystem, Layer, Option, Path, Result, Schema } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/unstable/process';
 import { expect, test } from 'vitest';
 
@@ -105,6 +105,39 @@ const reportDoneIn = (root: string, tickets: string, worktree: Worktree, ticket 
 const run = <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>
 ) => Effect.runPromise(effect.pipe(Effect.provide(NodeServices.layer)));
+
+const locateIn = (root: string, tickets: string, worktree: Worktree, ticket = ticketId) =>
+  TicketSource.pipe(
+    Effect.flatMap((source) => source.locate(ticket, worktree)),
+    Effect.provide(folderSourceIn(root, tickets))
+  );
+
+test('a committed ticket is located in the Ticket Worktree, where Git put it, and an ignored one in the tickets folder', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const committed = yield* repositoryWith({ committed: true });
+      const committedWorktree = yield* ticketWorktreeIn(committed.root);
+      const ignored = yield* repositoryWith({ committed: false });
+      const ignoredWorktree = yield* ticketWorktreeIn(ignored.root);
+      return {
+        committed: yield* locateIn(committed.root, committed.tickets, committedWorktree),
+        committedWorktree: committedWorktree.path,
+        ignored: yield* locateIn(ignored.root, ignored.tickets, ignoredWorktree),
+        ignoredTickets: ignored.tickets,
+        missing: yield* locateIn(ignored.root, ignored.tickets, ignoredWorktree, formatTicketId('folder', '9')),
+      };
+    })
+  );
+
+  const inWorktree = `${result.committedWorktree}/${ticketsFolder}`;
+  expect(result.committed).toEqual(
+    Option.some({ path: `${inWorktree}/${ticketFile}`, donePath: `${inWorktree}/done/${ticketFile}` })
+  );
+  expect(result.ignored).toEqual(
+    Option.some({ path: `${result.ignoredTickets}/${ticketFile}`, donePath: `${result.ignoredTickets}/done/${ticketFile}` })
+  );
+  expect(result.missing).toEqual(Option.none());
+});
 
 test('a committed ticket moves into done/ in a commit on the ticket branch, and the merge lands the move', async () => {
   const result = await run(
@@ -261,6 +294,9 @@ test('a commit hook that rejects the move fails the done report and leaves the T
 const engine = Schema.decodeSync(EngineId)('standalone');
 const runnerId = Schema.decodeSync(RunnerId)('standalone:0');
 
+// The path of the Run Log that the prompts name.
+const runLog = '/repo/.agents/run-logs/2026-11-25T08-30-12.md';
+
 const gitWorktrees = (root: string, worktree: Worktree) =>
   Layer.effect(
     WorktreeManager,
@@ -271,6 +307,7 @@ const gitWorktrees = (root: string, worktree: Worktree) =>
           prepareProject: () => Effect.die('prepareProject should not be called'),
           prepareTicket: () => Effect.succeed(worktree),
           runCommand: () => Effect.die('runCommand should not be called'),
+          head: () => Effect.succeed(Option.none()),
           changedPaths: () => Effect.succeed([]),
           mergeAndClose: () =>
             exitOf(['merge', '--no-ff', '--no-edit', worktree.branch]).pipe(
@@ -304,7 +341,7 @@ const processIn = (root: string, tickets: string, worktree: Worktree) =>
     const processed = yield* Effect.gen(function* () {
       const source = yield* TicketSource;
       const ticket = yield* source.getOneBy({ id: ticketId });
-      return yield* processTicket({ ticket, runnerId });
+      return yield* processTicket({ ticket, runnerId, runLog });
     }).pipe(
       Effect.provide(services),
       Effect.provideService(Console.Console, Object.assign(Object.create(console), { log: () => {}, error: () => {} })),

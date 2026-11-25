@@ -1,4 +1,4 @@
-import { Console, Effect, Result } from 'effect';
+import { Console, Effect, Option, Result } from 'effect';
 
 import { defaultCheckConfig, defaultCommitConfig } from '~/Core/Shared/Domain/EngineConfig';
 import type { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRuntimeError';
@@ -7,6 +7,7 @@ import { HarnessSelector } from '~/Core/Shared/Ports/HarnessSelector';
 import type { Ticket } from '~/Core/Tickets/Domain/Entities/Ticket/entity';
 import { EngineHalted } from '~/Core/Tickets/Domain/Exceptions/EngineHalted';
 import type { WorktreeCommandError } from '~/Core/Tickets/Domain/Exceptions/WorktreeCommandError';
+import type { PromptFacts } from '~/Core/Tickets/Domain/Services/promptTemplate';
 import { Ledger } from '~/Core/Tickets/Ports/Ledger';
 import { StrategySelector } from '~/Core/Tickets/Ports/StrategySelector';
 import { TicketSource } from '~/Core/Tickets/Ports/TicketSource';
@@ -129,6 +130,8 @@ export const processTicket = ({
   check = defaultCheckConfig,
   commit = defaultCommitConfig,
   live = false,
+  runLog,
+  skipVerify = false,
 }: ProcessTicketCommand) =>
   Effect.gen(function* () {
     const harnessSelector = yield* HarnessSelector;
@@ -156,8 +159,27 @@ export const processTicket = ({
     yield* Console.log(`${ticket.label} works in its Workspace on branch ${worktree.branch} at ${worktree.path}`);
     const worktreeHarness = harnessInWorktree(harness, worktree.path, live);
     const haltOnMissing = (error: SlashCommandNotFound) => haltOnMissingCommand(ticket, worktree, error);
+    // What the prompts tell the session: the ticket's file, the commit HEAD names
+    // before the session, which its review starts from, the Run Log, and whether to
+    // verify. A Workspace whose HEAD cannot be read escalates before any Agent runs.
+    const source = yield* TicketSource;
+    const worktrees = yield* WorktreeManager;
+    const baseCommit = yield* worktrees.head(worktree).pipe(
+      Effect.catchTag('WorktreeCommandError', () =>
+        Console.error(`${ticket.label} could not read the commit HEAD names in its Workspace`).pipe(
+          Effect.andThen(escalate(ticket, worktree, 'base commit failure'))
+        )
+      )
+    );
+    const file = yield* source.locate(ticket.id, worktree);
+    const facts: PromptFacts = {
+      ...Option.match(file, { onNone: () => ({}), onSome: (found) => ({ file: found }) }),
+      ...Option.match(baseCommit, { onNone: () => ({}), onSome: (commit) => ({ baseCommit: commit }) }),
+      runLog,
+      skipVerify,
+    };
     const outcome = yield* strategy
-      .run(ticket, worktreeHarness)
+      .run(ticket, worktreeHarness, facts)
       .pipe(Effect.withSpan('strategy.run', { attributes: { harness: harness.name, strategy: strategy.name } }));
     if (Result.isFailure(outcome)) {
       const failure = outcome.failure;
@@ -180,7 +202,7 @@ export const processTicket = ({
     // The commit is a post-condition: a worktree still dirty after the commit
     // prompt, one whose state cannot be read, or a commit prompt the Harness fails
     // on fails Ticket Processing as a failed check does, with no fix attempt.
-    const committed = yield* commitTicketWorktree(ticket, worktree, worktreeHarness, commit).pipe(
+    const committed = yield* commitTicketWorktree(ticket, worktree, worktreeHarness, commit, facts).pipe(
       failingOn({
         worktree: `${ticket.label} could not read whether its worktree is clean`,
         harness: `${ticket.label} could not send the commit prompt to the Harness`,

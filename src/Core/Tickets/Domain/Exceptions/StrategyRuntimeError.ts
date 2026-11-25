@@ -5,15 +5,18 @@ export type StepFailure = 'Harness error' | 'time limit reached' | 'verdict othe
 
 /**
  * A Strategy failed: the step at its position, counted from one, failed in the
- * given way on its last run. The message is the reason of the Escalation. It holds
- * the session of the Agent that failed, when the Harness told it.
+ * given way on its last run. The message is the reason of the Escalation, with the
+ * Agent's own reason when its final message gave one. It holds the session of the
+ * Agent that failed, when the Harness told it.
  */
 export class StrategyRuntimeError extends Data.TaggedError('StrategyRuntimeError')<{
   readonly step: number;
   readonly failure: StepFailure;
   readonly session?: string;
+  readonly reason?: string;
 }> {
   override get message(): string {
-    return `strategy failure: step ${this.step}, ${this.failure}`;
+    const failure = `strategy failure: step ${this.step}, ${this.failure}`;
+    return this.reason === undefined ? failure : `${failure}: ${this.reason}`;
   }
 }

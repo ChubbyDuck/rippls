@@ -235,6 +235,9 @@ export const TicketSourceLinearLive = Layer.effect(
         )
       );
 
-    return { getOneBy, getManyBy, getUnreadable, report, reportDone };
+    // An Issue is no file.
+    const locate = () => Effect.succeedNone;
+
+    return { getOneBy, getManyBy, getUnreadable, report, reportDone, locate };
   })
 );

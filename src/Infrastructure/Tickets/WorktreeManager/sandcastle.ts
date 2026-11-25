@@ -10,7 +10,7 @@ import { WorktreeNotExpected } from '~/Core/Tickets/Domain/Exceptions/WorktreeNo
 import { type Worktree, WorktreeManager } from '~/Core/Tickets/Ports/WorktreeManager';
 
 import { ensureDependencies } from './ensureDependencies';
-import { changesIn } from './gitStatus';
+import { changesIn, headIn } from './gitStatus';
 import { runCommandWith } from './runCommand';
 
 // Sandcastle stores a named-branch worktree at this path. A second createWorktree
@@ -219,6 +219,7 @@ export const WorktreeManagerLive = (repositoryRoot: string) => {
             yield* Console.log(`Worktree ${worktree.branch} is closed`);
           }),
         runCommand: runCommandWith(spawner),
+        head: (worktree) => headIn(spawner, worktree.path),
         // Every change `git status` lists.
         changedPaths: (worktree) =>
           changesIn(spawner, worktree.path).pipe(Effect.map((changes) => changes.map((change) => change.path))),

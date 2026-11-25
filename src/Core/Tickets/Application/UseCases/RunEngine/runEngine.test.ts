@@ -1,5 +1,5 @@
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { ConfigProvider, Console, Deferred, Duration, Effect, Exit, FileSystem, Fiber, Layer, Path, type PlatformError, Random, Result, Schema } from 'effect';
+import { ConfigProvider, Console, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, type PlatformError, Random, Result, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { ChildProcess, ChildProcessSpawner } from 'effect/unstable/process';
 import { expect, test } from 'vitest';
@@ -11,6 +11,7 @@ import {
   defaultCommitConfig,
   defaultCommitPrompt,
   defaultFixPrompt,
+  engineConfigProvider,
 } from '~/Core/Shared/Domain/EngineConfig';
 import { HarnessRuntimeError } from '~/Core/Shared/Domain/Exceptions/HarnessRuntimeError';
 import { SlashCommandNotFound } from '~/Core/Shared/Domain/Exceptions/SlashCommandNotFound';
@@ -35,7 +36,7 @@ import { StrategyRuntimeError } from '~/Core/Tickets/Domain/Exceptions/StrategyR
 import { TicketEventNotReported } from '~/Core/Tickets/Domain/Exceptions/TicketEventNotReported';
 import { TicketNotFound } from '~/Core/Tickets/Domain/Exceptions/TicketNotFound';
 import { matchesQuery, type TicketQuery } from '~/Core/Tickets/Domain/Queries/TicketQuery';
-import { renderPrompt } from '~/Core/Tickets/Domain/Services/promptTemplate';
+import { renderPrompt, skipVerifyInstruction, verifyInstruction } from '~/Core/Tickets/Domain/Services/promptTemplate';
 import { WorktreeCloseError } from '~/Core/Tickets/Domain/Exceptions/WorktreeCloseError';
 import { WorktreeCommandError } from '~/Core/Tickets/Domain/Exceptions/WorktreeCommandError';
 import { Ledger } from '~/Core/Tickets/Ports/Ledger';
@@ -45,7 +46,7 @@ import { type AfterMerge, TicketSource } from '~/Core/Tickets/Ports/TicketSource
 import { type CommandRun, type Worktree, WorktreeManager } from '~/Core/Tickets/Ports/WorktreeManager';
 import { makeLedgerMemory } from '~/Infrastructure/Tickets/Ledger/memory';
 import { makeRunLogMemory } from '~/Infrastructure/Tickets/RunLog/memory';
-import { configuredStrategy } from '~/Infrastructure/Tickets/StrategySelector/configured';
+import { configuredStrategy, StrategySelectorLive } from '~/Infrastructure/Tickets/StrategySelector/configured';
 import { StrategySelectorNoop } from '~/Infrastructure/Tickets/StrategySelector/noop';
 import { doneMoveMessage, TicketSourceFolderLive } from '~/Infrastructure/Tickets/TicketSource/folder';
 import { WorktreeManagerInPlaceLive } from '~/Infrastructure/Tickets/WorktreeManager/inPlace';
@@ -69,6 +70,7 @@ const WorktreeManagerNoop = Layer.succeed(WorktreeManager, {
   prepareProject: (project) => Effect.succeed({ path: `/repo/.sandcastle/worktrees/${project}`, branch: project }),
   prepareTicket: ({ id }) => Effect.succeed(ticketWorktreeOf(id)),
   runCommand: () => Effect.die('runCommand should not be called'),
+  head: () => Effect.succeed(Option.none()),
   changedPaths: () => Effect.succeed([]),
   mergeAndClose: () => Effect.void,
 });
@@ -142,6 +144,7 @@ const fakeSource = (
           })
         )
       ),
+    locate: () => Effect.succeed(Option.none()),
     reportDone: (ticket, worktree) =>
       (options.reportDone ?? (() => Effect.succeed(Effect.void)))(ticket, worktree).pipe(
         Effect.tap(() =>
@@ -877,6 +880,7 @@ test('runEngine takes a retried ticket again, in its retained Ticket Worktree', 
         return worktree;
       }),
     runCommand: () => Effect.die('runCommand should not be called'),
+    head: () => Effect.succeed(Option.none()),
     changedPaths: () => Effect.succeed([]),
     mergeAndClose: () => Effect.void,
   });
@@ -951,6 +955,7 @@ const timelineWorktrees = (timeline: string[], merge: Effect.Effect<void, Worktr
     prepareTicket: ({ id: ticket }) =>
       Effect.succeed({ path: `/repo/.sandcastle/worktrees/ticket-${ticket}`, branch: `ticket-${ticket}` }),
     runCommand: () => Effect.die('runCommand should not be called'),
+    head: () => Effect.succeed(Option.none()),
     changedPaths: () => Effect.succeed([]),
     mergeAndClose: () =>
       Effect.sync(() => {
@@ -2000,6 +2005,7 @@ const WorktreeManagerInPlaceNoop = Layer.succeed(WorktreeManager, {
   prepareProject: () => Effect.succeed({ path: '/repo', branch: 'trunk', retained: false }),
   prepareTicket: () => Effect.succeed({ path: '/repo', branch: 'trunk', retained: false }),
   runCommand: () => Effect.die('runCommand should not be called'),
+  head: () => Effect.succeed(Option.none()),
   changedPaths: () => Effect.succeed([]),
   mergeAndClose: () => Effect.void,
 });
@@ -2516,6 +2522,7 @@ const checkingWorktrees = (timeline: string[], runs: readonly CommandRun[], stat
         }
         return run;
       }),
+    head: () => Effect.succeed(Option.none()),
     changedPaths: (worktree) =>
       Effect.sync(() => {
         if (pendingStates === undefined) {
@@ -2831,7 +2838,7 @@ test('runEngine sends the rendered commit prompt with its model demand when the 
 test('runEngine sends the default commit prompt on a fast low-tier model unless one is configured', async () => {
   const { prompts, demands } = await runCommitted({ states: [false, true] });
 
-  expect(prompts[1]).toBe(renderPrompt(defaultCommitPrompt, sampleTicket(1)));
+  expect(prompts[1]).toBe(renderPrompt(defaultCommitPrompt, sampleTicket(1), { runLog: makeRunLogMemory().path, skipVerify: false }));
   expect(prompts[1]).toContain(id(1));
   expect(demands[1]).toEqual(defaultCommitConfig.model);
 });
@@ -2972,6 +2979,7 @@ test('runEngine escalates with no merge when it cannot read whether the Ticket W
     prepareProject: (value) => Effect.succeed({ path: `/repo/.sandcastle/worktrees/${value}`, branch: value }),
     prepareTicket: ({ id: ticket }) => Effect.succeed({ path: worktreeOf(ticket), branch: `ticket-${ticket}` }),
     runCommand: () => Effect.die('runCommand should not be called'),
+    head: () => Effect.succeed(Option.none()),
     changedPaths: () => Effect.fail(new WorktreeCommandError()),
     mergeAndClose: (worktree) =>
       Effect.sync(() => {
@@ -3385,6 +3393,7 @@ test('runEngine in a Drain in place that cannot read whether the Repository Root
     prepareProject: () => Effect.die('prepareProject should not be called'),
     prepareTicket: () => Effect.die('prepareTicket should not be called'),
     runCommand: () => Effect.die('runCommand should not be called'),
+    head: () => Effect.succeed(Option.none()),
     changedPaths: () => Effect.fail(new WorktreeCommandError()),
     mergeAndClose: () => Effect.die('mergeAndClose should not be called'),
   });
@@ -3491,6 +3500,7 @@ test('runEngine with Ticket Worktrees runs while the Repository Root is dirty, a
     prepareProject: (value) => Effect.succeed({ path: `/repo/.sandcastle/worktrees/${value}`, branch: value }),
     prepareTicket: ({ id: ticket }) => Effect.succeed(ticketWorktreeOf(ticket)),
     runCommand: () => Effect.die('runCommand should not be called'),
+    head: () => Effect.succeed(Option.none()),
     changedPaths: (worktree) =>
       Effect.sync(() => {
         asked.push(worktree.path);
@@ -3521,4 +3531,147 @@ test('runEngine with Ticket Worktrees runs while the Repository Root is dirty, a
   expect(ran).toEqual([sampleTicket(1)]);
   expect(asked).toEqual([ticketWorktreeOf(id(1)).path]);
   expect([...ledger.done]).toEqual([id(1)]);
+});
+
+// The Default Strategy as Rippls ships it: no config.
+const shippedStrategies = StrategySelectorLive.pipe(
+  Layer.provide(ConfigProvider.layer(engineConfigProvider({}))),
+  Layer.orDie
+);
+
+// A ticket of the given Ticket Kind that states HITL no, so every Kind is Eligible.
+const ticketOfKind = (number: string, title: string, kind: string) =>
+  ['---', `kind: ${kind}`, 'hitl: no', '---', `# ${number}: ${title}`, '', '- [ ] It is done.', ''].join('\n');
+
+// One run of the Harness: its prompt, its label, and the commit HEAD named when it started.
+type Session = { readonly prompt: string; readonly label: string; readonly head: string };
+
+// A Harness whose Agent records each run, does the work the given function does in
+// its directory, and passes the verdict of a verdict step.
+const recordingSessions = (
+  sessions: Session[],
+  work: (cwd: string, label: string) => Effect.Effect<unknown, PlatformError.PlatformError, InPlaceServices> = () => Effect.void
+): Harness => ({
+  name: 'Claude',
+  model: 'test-model',
+  run: (prompt, options) =>
+    Effect.gen(function* () {
+      const head = (yield* gitIn(options.cwd!, ['rev-parse', 'HEAD'])).trim();
+      sessions.push({ prompt, label: options.label, head });
+      yield* work(options.cwd!, options.label);
+      return { completionSignal: options.completionSignal === undefined ? undefined : 'VERDICT:PASS' };
+    }).pipe(Effect.provide(NodeServices.layer), Effect.orDie),
+});
+
+// The Run Log path of `executeEngine`.
+const runLogPath = makeRunLogMemory().path;
+
+test('runEngine with no config runs the Default Strategy for every Ticket Kind, and the prompt names the ticket, its done path, the base commit, and the Run Log', async () => {
+  const ledger = makeLedgerMemory();
+  const messages: string[] = [];
+  const sessions: Session[] = [];
+  const files = ['01-first.md', '02-second.md', '03-third.md', '04-fourth.md', '05-fifth.md'];
+  const kinds = ['implementation', 'research', 'prototype', 'grilling', 'task'];
+  const ticketsDir = await runInPlace(
+    Effect.gen(function* () {
+      const repository = yield* inPlaceRepository({
+        '01-first.md': standardTemplate('01', 'First', 'None'),
+        '02-second.md': ticketOfKind('02', 'Second', 'research'),
+        '03-third.md': ticketOfKind('03', 'Third', 'prototype'),
+        '04-fourth.md': ticketOfKind('04', 'Fourth', 'grilling'),
+        '05-fifth.md': ticketOfKind('05', 'Fifth', 'task'),
+      });
+      const layer = inPlaceLayer(repository, ledger, recordingSessions(sessions), shippedStrategies, messages);
+      yield* executeEngine({}).pipe(Random.withSeed('test'), Effect.provide(layer));
+      return repository.ticketsDir;
+    })
+  );
+
+  expect(messages.filter((message) => message.includes(' is processed by '))).toEqual(
+    kinds.map(
+      (kind, index) => `Ticket ${id(index + 1)} -- ${kind} is processed by 'default' strategy and 'Claude' harness using 'test-model'`
+    )
+  );
+  expect(sessions.map((session) => session.label)).toEqual(kinds.map((_, index) => `ticket-${id(index + 1)}-step-1`));
+  sessions.forEach((session, index) => {
+    expect(session.prompt).toContain(`- TICKET_PATH: ${ticketsDir}/${files[index]}`);
+    expect(session.prompt).toContain(`- DONE_TICKET_PATH: ${ticketsDir}/done/${files[index]}`);
+    expect(session.prompt).toContain(`- BASE_COMMIT: ${session.head}`);
+    expect(session.prompt).toContain(`- RUN_LOG: ${runLogPath}`);
+    expect(session.prompt).toContain(`- ${verifyInstruction}`);
+  });
+  // Each ticket starts from the commit that moved the one before it to done.
+  expect(new Set(sessions.map((session) => session.head)).size).toBe(kinds.length);
+  expect([...ledger.done]).toEqual(kinds.map((_, index) => id(index + 1)));
+});
+
+test("runEngine escalates a ticket whose Default Strategy fails, with the Agent's reason and, in place, the session", async () => {
+  const ledger = makeLedgerMemory();
+  const messages: string[] = [];
+  const failing: Harness = {
+    name: 'Claude',
+    model: 'test-model',
+    run: () =>
+      Effect.succeed({
+        completionSignal: 'VERDICT:FAIL',
+        session: 'session-9',
+        finalMessage: 'Ticket 7, which blocks this one,\nis not done.\n\nVERDICT:FAIL',
+      }),
+  };
+  const reason = 'strategy failure: step 1, verdict other than pass: Ticket 7, which blocks this one, is not done.';
+  const result = await runInPlace(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repository = yield* inPlaceRepository({ '01-first.md': standardTemplate('01', 'First', 'None') });
+      const layer = inPlaceLayer(repository, ledger, failing, shippedStrategies, messages);
+      const halt = yield* executeEngine({}).pipe(Random.withSeed('test'), Effect.provide(layer), Effect.flip);
+      return { halt, root: repository.root, open: yield* fs.exists(path.join(repository.ticketsDir, '01-first.md')) };
+    })
+  );
+
+  expect(result.halt).toEqual(new EngineHalted({ ticketId: id(1), reason }));
+  expect(ledger.escalated.get(id(1))).toEqual(Escalation.make({ ticket: id(1), reason, attempts: 1, session: 'session-9' }));
+  expect(messages).toContain(`Inspect or resume its session in ${result.root} with: claude --resume session-9`);
+  expect(ledger.done.size).toBe(0);
+  expect(result.open).toBe(true);
+});
+
+test('runEngine with --skip-verify swaps the verify instruction in the prompt for one that skips verify and the end-to-end run', async () => {
+  const sessions: Session[] = [];
+  await runInPlace(
+    Effect.gen(function* () {
+      const repository = yield* inPlaceRepository({ '01-first.md': standardTemplate('01', 'First', 'None') });
+      const layer = inPlaceLayer(repository, makeLedgerMemory(), recordingSessions(sessions), shippedStrategies);
+      yield* executeEngine({ skipVerify: true }).pipe(Random.withSeed('test'), Effect.provide(layer));
+    })
+  );
+
+  expect(sessions).toHaveLength(1);
+  expect(sessions[0]?.prompt).toContain('- SKIP_VERIFY: true');
+  expect(sessions[0]?.prompt).toContain(`- ${skipVerifyInstruction}`);
+  expect(sessions[0]?.prompt).not.toContain(verifyInstruction);
+});
+
+test('runEngine sends the commit prompt once to a tree that the Default Strategy leaves dirty, and lands the ticket once it is clean', async () => {
+  const ledger = makeLedgerMemory();
+  const sessions: Session[] = [];
+  // The Agent of the Default Strategy leaves its work uncommitted; the commit prompt commits it.
+  const work = (cwd: string, label: string) =>
+    label.endsWith('-commit')
+      ? gitIn(cwd, ['add', '-A']).pipe(Effect.andThen(gitIn(cwd, ['commit', '-m', 'feat: the work'])))
+      : FileSystem.FileSystem.pipe(Effect.flatMap((fs) => fs.writeFileString(`${cwd}/work.txt`, 'the work\n')));
+  const subjects = await runInPlace(
+    Effect.gen(function* () {
+      const repository = yield* inPlaceRepository({ '01-first.md': standardTemplate('01', 'First', 'None') });
+      const layer = inPlaceLayer(repository, ledger, recordingSessions(sessions, work), shippedStrategies);
+      yield* executeEngine({}).pipe(Random.withSeed('test'), Effect.provide(layer));
+      return (yield* gitIn(repository.root, ['log', '--format=%s'])).trim().split('\n');
+    })
+  );
+
+  expect(sessions.map((session) => session.label)).toEqual([`ticket-${id(1)}-step-1`, `ticket-${id(1)}-commit`]);
+  expect(subjects).toEqual([doneMoveMessage(id(1)), 'feat: the work', 'init']);
+  expect([...ledger.done]).toEqual([id(1)]);
+  expect(ledger.escalated.size).toBe(0);
 });

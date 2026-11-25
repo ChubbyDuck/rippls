@@ -1,4 +1,4 @@
-import { Console, Effect, Layer } from 'effect';
+import { Console, Effect, Layer, Option } from 'effect';
 import { describe, expect, it } from 'vitest';
 
 import { Escalation } from '~/Core/Tickets/Domain/Entities/Escalation/entity';
@@ -31,6 +31,7 @@ const fakeSource = (failing?: TicketEvent) => {
         : Effect.sync(() => {
             reports.push({ ticket, event });
           }),
+    locate: () => Effect.succeed(Option.none()),
     reportDone: () => Effect.die('reportDone should not be called'),
   });
   return { layer, reports };

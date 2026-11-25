@@ -1,4 +1,4 @@
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect';
+import { Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { expect, test } from 'vitest';
 
@@ -45,6 +45,7 @@ const scriptedSource = (next: () => Ticket | undefined) => {
         return [ticket];
       }),
     report: () => Effect.void,
+    locate: () => Effect.succeed(Option.none()),
     reportDone: () => Effect.succeed(Effect.void),
   });
 };

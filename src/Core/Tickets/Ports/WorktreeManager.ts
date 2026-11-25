@@ -1,4 +1,4 @@
-import { Context, type Duration, type Effect } from 'effect';
+import { Context, type Duration, type Effect, type Option } from 'effect';
 
 import type { Project } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Project';
 import type { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
@@ -45,6 +45,8 @@ export class WorktreeManager extends Context.Service<
     // The paths of the worktree with an uncommitted change, untracked files that Git
     // does not ignore included; none when it is clean. In place, the untracked files
     // under the tickets folder do not count.
+    // The commit HEAD names in the worktree, or none before its first commit.
+    readonly head: (worktree: Pick<Worktree, 'path'>) => Effect.Effect<Option.Option<string>, WorktreeCommandError>;
     readonly changedPaths: (
       worktree: Pick<Worktree, 'path'>
     ) => Effect.Effect<ReadonlyArray<string>, WorktreeCommandError>;
