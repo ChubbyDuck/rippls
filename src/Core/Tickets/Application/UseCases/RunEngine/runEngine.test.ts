@@ -3936,3 +3936,29 @@ test('runEngine with classify off keeps the rule-based reading and never calls t
   expect(classifier.calls).toEqual([]);
   expect(ledger.classifications.size).toBe(0);
 });
+
+test('runEngine narrowed by Project gives the Classifier the done tickets of every Project, and keeps the Classifications of other Projects', async () => {
+  const ledger = makeLedgerMemory();
+  const other = Schema.decodeSync(Project)('other');
+  const inOther = (value: number, text: string, name: string) =>
+    Ticket.create({ ...sampleFields(value), project: other, name, text });
+  const source = fakeSource([
+    textTicket(1, 'blocked by 02'),
+    seenAsDone(inOther(2, 'ready work', 'done/02-ticket.md')),
+    inOther(3, 'needs a hitl decision', '03-ticket.md'),
+  ]);
+  const layer = Layer.mergeAll(source.layer, HarnessSelectorNoop, StrategySelectorNoop, TestClock.layer());
+  const classifier = fakeClassifier();
+  const drain = (command: RunEngineCommand) =>
+    Effect.runPromise(runEngine({ ...command, classify: true }, ledger, classifier.layer).pipe(Effect.provide(layer)));
+
+  await drain({});
+  source.add(textTicket(1, 'blocked by 02, edited'));
+  await drain({ project });
+
+  expect(classifier.calls).toEqual([
+    { open: ['01-ticket.md', '03-ticket.md'], done: ['done/02-ticket.md'] },
+    { open: ['01-ticket.md'], done: ['done/02-ticket.md'] },
+  ]);
+  expect([...ledger.classifications.keys()].toSorted()).toEqual([id(1), id(3)]);
+});

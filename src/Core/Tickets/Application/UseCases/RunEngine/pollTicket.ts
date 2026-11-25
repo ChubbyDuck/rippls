@@ -1,7 +1,7 @@
 import { Console, Effect, Option, Result } from 'effect';
 
 import type { EngineId } from '~/Core/Shared/Domain/Properties/EngineId';
-import { classifyOpenTickets } from '~/Core/Tickets/Application/Services/classifyTickets';
+import { classifyOpenTickets } from '~/Core/Tickets/Application/Services/classifyOpenTickets';
 import { endSaga } from '~/Core/Tickets/Application/Services/endSaga';
 import { readTicketScope } from '~/Core/Tickets/Application/Services/ticketScope';
 import type { Claim } from '~/Core/Tickets/Domain/Entities/Claim/entity';
