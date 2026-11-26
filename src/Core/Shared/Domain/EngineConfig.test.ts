@@ -6,8 +6,10 @@ import { Project } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Projec
 import {
   checkCommandOf,
   checkConfig,
+  classifierConfig,
   commitConfig,
   defaultCheckConfig,
+  defaultClassifierConfig,
   defaultCommitConfig,
   defaultCommitPrompt,
   defaultEngineConfig,
@@ -18,6 +20,7 @@ import {
   engineConfig,
   EngineConfigSchema,
   engineConfigProvider,
+  isClassified,
   resolveTicketSource,
   strategiesConfig,
   workspaceConfig,
@@ -688,4 +691,44 @@ test('EngineConfigSchema rejects an unknown Harness name in prompts and an unkno
 
   expect(messageOf({ task: [{ prompt: 'Do it.', prompts: { Claud: '/do-it' } }] })).toContain('Unknown Harness "Claud"');
   expect(messageOf({ implementaton: [{ prompt: 'Build it.' }] })).toContain('Unknown Strategy "implementaton"');
+});
+
+test('with no config, the folder Source is classified and Linear is not', () => {
+  const folder = Effect.runSync(resolveTicketSource(undefined, 'folder'));
+  const linear = Effect.runSync(
+    resolveTicketSource({ _tag: 'linear', teamId: 'team' }, 'linear')
+  );
+
+  expect(isClassified(folder)).toBe(true);
+  expect(isClassified(linear)).toBe(false);
+});
+
+test('classify, when set, decides whether a Source is classified', () => {
+  expect(isClassified({ _tag: 'folder', classify: false })).toBe(false);
+  expect(isClassified({ _tag: 'linear', teamId: 'team', classify: true })).toBe(true);
+});
+
+const loadClassifier = (entries: Record<string, unknown>) => classifierConfig.parse(engineConfigProvider(entries));
+
+test('classifierConfig runs haiku at low effort unless set', () => {
+  expect(defaultClassifierConfig).toEqual({ model: 'haiku', effort: 'low' });
+  expect(Effect.runSync(loadClassifier({}))).toEqual(defaultClassifierConfig);
+  expect(Effect.runSync(loadClassifier({ classifier: {} }))).toEqual(defaultClassifierConfig);
+});
+
+test('classifierConfig reads classifier.model and classifier.effort', () => {
+  expect(Effect.runSync(loadClassifier({ classifier: { model: 'sonnet', effort: 'high' } }))).toEqual({
+    model: 'sonnet',
+    effort: 'high',
+  });
+  expect(Effect.runSync(loadClassifier({ classifier: { effort: 'medium' } }))).toEqual({
+    model: 'haiku',
+    effort: 'medium',
+  });
+});
+
+test('classifierConfig rejects an effort it does not know', () => {
+  expect(Effect.runSync(loadClassifier({ classifier: { effort: 'lowest' } }).pipe(Effect.flip)).cause.message).toBe(
+    'Expected "low" | "medium" | "high" | "xhigh" | "max"\n  at ["classifier"]["effort"]'
+  );
 });

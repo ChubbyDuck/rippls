@@ -12,6 +12,7 @@ import {
   EngineConfig,
   engineConfig,
   idleTimeoutConfig,
+  isClassified,
   type LocatedTicketSource,
   pollIntervalConfig,
   resolveTicketSource,
@@ -36,7 +37,7 @@ import { TicketNotEscalated } from '~/Core/Tickets/Domain/Exceptions/TicketNotEs
 import { TicketNotOfSource } from '~/Core/Tickets/Domain/Exceptions/TicketNotOfSource';
 import { ConfiguredHarnessesLive } from '~/Infrastructure/Shared/HarnessSelector/configured';
 import { makeTracingLayer } from '~/Infrastructure/Shared/Tracing/otlp';
-import { ClassifierUnavailable } from '~/Infrastructure/Tickets/Classifier/unavailable';
+import { ClassifierAgentSdkLive } from '~/Infrastructure/Tickets/Classifier/agentSdk';
 import { LedgerFolderLive } from '~/Infrastructure/Tickets/Ledger/folder';
 import { RunLogFolderLive } from '~/Infrastructure/Tickets/RunLog/folder';
 import { StrategySelectorLive } from '~/Infrastructure/Tickets/StrategySelector/configured';
@@ -52,7 +53,7 @@ const AppLive = Layer.mergeAll(
   StrategySelectorLive,
   ConfiguredHarnessesLive,
   LedgerFolderLive({ process: process.pid, host: hostname() }),
-  ClassifierUnavailable,
+  ClassifierAgentSdkLive,
   TracingLive
 ).pipe(Layer.provideMerge(EngineFileConfigLive), Layer.provideMerge(RepositoryRootLive));
 
@@ -140,7 +141,7 @@ const engine = Command.make(
         check,
         commit,
         skipVerify,
-        classify: located.classify ?? false,
+        classify: isClassified(located),
       }).pipe(Effect.provide(Layer.mergeAll(ticketSource, worktreeManager, runLog)));
     })
   )
@@ -151,7 +152,7 @@ const status = Command.make('status', {}, () =>
     const { source, project } = yield* engine;
     const config = yield* EngineConfig;
     const located = yield* locatedSourceFor(source);
-    return yield* showStatus({ project: Option.getOrUndefined(project), classify: located.classify ?? false }).pipe(
+    return yield* showStatus({ project: Option.getOrUndefined(project), classify: isClassified(located) }).pipe(
       Effect.provide(liveTicketSource(located, config.defaultKind))
     );
   })

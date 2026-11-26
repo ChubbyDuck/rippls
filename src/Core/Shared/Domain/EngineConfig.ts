@@ -197,18 +197,23 @@ export const TicketSourceConfig = Schema.TaggedUnion({
     // The HITL of a folder ticket that states no HITL, no marker, and no Ticket
     // Kind, and no Marker. `yes` unless set; `no` suits a folder where every file is ready.
     defaultHitl: Schema.optionalKey(Hitl),
-    // Whether the Classifier judges which tickets can run (see ADR-0006). Off unless set.
+    // Whether the Classifier judges which tickets can run (see ADR-0006). On unless set.
     classify: Schema.optionalKey(Schema.Boolean),
   },
   linear: {
     teamId: Schema.NonEmptyString,
     apiKeyEnv: Schema.optionalKey(Schema.NonEmptyString),
-    // Whether the Classifier judges which tickets can run (see ADR-0006). Off unless set.
+    // Whether the Classifier judges which tickets can run (see ADR-0006). Off unless
+    // set: Linear models readiness with workflow states and blockers with relations.
     classify: Schema.optionalKey(Schema.Boolean),
   },
 });
 
 export type TicketSourceConfig = typeof TicketSourceConfig.Type;
+
+// Whether the Classifier judges which tickets of a Source can run: as configured,
+// else on for the folder Source and off for Linear (see ADR-0006).
+export const isClassified = (source: TicketSourceConfig): boolean => source.classify ?? source._tag === 'folder';
 
 export type FolderSourceConfig = Extract<TicketSourceConfig, { readonly _tag: 'folder' }>;
 
@@ -316,6 +321,26 @@ export const defaultCommitConfig: CommitConfig = {
 export const commitConfig: Config.Config<CommitConfig> = Config.schema(CommitFileConfig, 'commit').pipe(
   Config.map((commit) => ({ ...defaultCommitConfig, ...commit })),
   Config.withDefault(defaultCommitConfig)
+);
+
+// The model and the reasoning effort of the Classifier, which runs on the Agent SDK
+// whatever Harness does the work (see ADR-0006).
+export const ClassifierFileConfig = Schema.Struct({
+  model: Schema.optionalKey(Schema.NonEmptyString),
+  effort: Schema.optionalKey(AgentEffort),
+});
+
+export interface ClassifierConfig {
+  readonly model: string;
+  readonly effort: AgentEffort;
+}
+
+// A small, cheap Model: the Classifier reads a few short texts and classifies them.
+export const defaultClassifierConfig: ClassifierConfig = { model: 'haiku', effort: 'low' };
+
+export const classifierConfig: Config.Config<ClassifierConfig> = Config.schema(ClassifierFileConfig, 'classifier').pipe(
+  Config.map((classifier) => ({ ...defaultClassifierConfig, ...classifier })),
+  Config.withDefault(defaultClassifierConfig)
 );
 
 // One step of a Strategy: a prompt the Engine sends to the Harness. The prompt is a
@@ -438,6 +463,7 @@ export const EngineConfigSchema = Schema.Struct({
   source: Schema.optionalKey(TicketSourceConfig),
   check: Schema.optionalKey(CheckFileConfig),
   commit: Schema.optionalKey(CommitFileConfig),
+  classifier: Schema.optionalKey(ClassifierFileConfig),
   strategies: Schema.optionalKey(StrategiesFileConfig),
 });
 

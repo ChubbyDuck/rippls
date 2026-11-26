@@ -188,6 +188,10 @@ A ticket is **Eligible** when all three conditions hold:
   `claiming`/`claimed` status that an earlier Rippls wrote into a ticket is ignored.
 - **Unattended**: its HITL is `no` (see [Ticket kinds and HITL](#ticket-kinds-and-hitl)).
 
+For a ticket of a classified Source, the folder Source unless it sets `classify: false`,
+a Classification of ready stands in for Unblocked and Unattended: the
+[Classifier](#classifier) judges both from the ticket's text. Unclaimed still applies.
+
 A done ticket is never Eligible, and neither is an escalated ticket (see
 [Escalation](#escalation)). A ticket is done when its Source sees it as done or the
 Ledger records it as done (see [Completion and `done/`](#completion-and-done)).
@@ -199,6 +203,9 @@ Folder tickets are ordered by folder, then by the numeric filename prefix, lowes
 oldest first. `--project` narrows the poll to one project.
 
 ## Ticket kinds and HITL
+
+For a classified Source, the Classifier judges HITL from the ticket's text, and the
+HITL reading below does not decide whether a ticket runs (see [Classifier](#classifier)).
 
 Every ticket has one kind: the kind it states, or the default kind from config
 (`implementation` unless `defaultKind` sets another). A kind that a ticket states
@@ -657,6 +664,36 @@ defaultKind: 'implementation', // the default
 The folder Source also takes the HITL of a ticket that states no HITL, no marker, and
 no kind that implies one (see [Folder Source](#folder-source)).
 
+### Classifier
+
+For a classified Source (see [Folder Source](#folder-source)), the Classifier reads the
+open tickets in full, with the done ones by name, and gives each one Classification:
+ready, HITL, or blocked, with a one-line reason
+([ADR 0006](docs/adr/0006-classifier-judges-eligibility.md)). HITL covers a ticket
+marked HITL, a conversation, grilling, interview, or prototype for a person, a decision
+for you, manual work only a person can do, and a status that waits for a person; a
+ticket marked AFK or ready for an agent is HITL only when its text clearly needs a
+person. Blocked means that a blocker it names, by number, title, slug, or link, matches
+no done ticket, preferring one in the same folder. A ticket that is both is HITL.
+
+It runs a small, cheap Model on the Agent SDK, whatever Harness does the work: no
+tools, no setting sources, a session that is not saved, and a structured answer. It
+starts the same `claude` executable as Claude on the Agent SDK, the one the Claude
+Harness entry names or the first on PATH, with the same environment (see
+[Claude on the Agent SDK](#claude-on-the-agent-sdk)).
+
+```ts
+classifier: {
+  model: 'haiku', // the default
+  effort: 'low',  // the default; or 'medium', 'high', 'xhigh', 'max'
+},
+```
+
+The Ledger keeps each Classification while the ticket's text, and the model, effort,
+and instructions of the Classifier, stay the same, so an unchanged ticket is judged
+once; a blocked one is judged again whenever a ticket becomes done. Changing `model` or
+`effort` judges every ticket again.
+
 ### Harness rotation
 
 Without priorities, Harnesses rotate in the order listed:
@@ -982,16 +1019,17 @@ source: {
   ticketsDir: '.agents/tickets',
   // Optional; the HITL of a ticket that states none. Default: 'yes'.
   defaultHitl: 'no',
-  // Optional; whether the Classifier judges which tickets can run. Default: false.
-  classify: false,
+  // Optional; whether the Classifier judges which tickets can run. Default: true.
+  classify: true,
 },
 ```
 
-With `classify` on, a Classification of ready
+With `classify` on, the default for the folder Source, a Classification of ready
 ([ADR 0006](docs/adr/0006-classifier-judges-eligibility.md)) stands in for the blockers
-and HITL that a ticket states. Rippls has no Classifier adapter yet, so a Drain with
-`classify` on halts at the first ticket it would judge, and a Watch logs it and tries
-again at the next poll. Leave it off.
+and HITL that a ticket states, so a ticket in any format runs once the Classifier
+judges it ready (see [Classifier](#classifier)). With `classify: false`, the rules of
+[Which tickets are eligible?](#which-tickets-are-eligible) and
+[Ticket kinds and HITL](#ticket-kinds-and-hitl) apply, and so does `defaultHitl`.
 
 
 ### File naming
@@ -1182,7 +1220,8 @@ export const engineFileConfig = {
     teamId: 'your-team-id',
     // Optional; defaults to LINEAR_API_KEY.
     apiKeyEnv: 'LINEAR_API_KEY',
-    // Optional; whether the Classifier judges which tickets can run. Default: false.
+    // Optional; whether the Classifier judges which tickets can run. Default: false,
+    // since Linear models readiness with workflow states and blockers with relations.
     classify: false,
   },
 };
