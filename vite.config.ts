@@ -5,13 +5,15 @@ const src = fileURLToPath(new URL('./src', import.meta.url));
 
 export default defineConfig({
   resolve: {
-    alias: {
-      '~': src,
-    },
+    alias: [
+      { find: '~', replacement: src },
+      // The CommonJS build, which Node loads too: its ES build does not run in Node.
+      { find: /^rrule$/, replacement: 'rrule/dist/es5/rrule.js' },
+    ],
   },
-  // Fresh installs float platform-node-shared past the pinned effect RC.
+  // Bundle every dependency, so the package installs with no dependency resolution.
   ssr: {
-    noExternal: ['@effect/platform-node', '@effect/platform-node-shared'],
+    noExternal: true,
   },
   build: {
     ssr: 'src/cli.ts',

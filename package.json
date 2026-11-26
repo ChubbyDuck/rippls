@@ -33,37 +33,36 @@
     "prepack": "pnpm build",
     "generate": "tsx bin/generate.ts",
     "clean-tickets": "tsx bin/clean.ts",
+    "install:global": "sh bin/install-global.sh",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
     "test": "vitest run",
     "test:watch": "vitest",
     "prepare": "effect-tsgo patch --no-typescript --oxlint"
   },
-  "dependencies": {
+  "devDependencies": {
     "@ai-hero/sandcastle": "^0.12.0",
     "@anthropic-ai/claude-agent-sdk": "^0.3.331",
+    "@effect/language-service": "^0.87.1",
     "@effect/opentelemetry": "4.0.0-rc.112",
     "@effect/platform-node": "4.0.0-rc.112",
+    "@effect/tsgo": "^0.37.0",
     "@linear/sdk": "^93.0.1",
     "@opentelemetry/exporter-trace-otlp-http": "^0.219.0",
     "@opentelemetry/sdk-trace-base": "^2.8.0",
     "@opentelemetry/sdk-trace-node": "^2.8.0",
     "@opentelemetry/sdk-trace-web": "^2.8.0",
-    "date-fns": "^4.1.0",
-    "effect": "4.0.0-rc.112",
-    "rrule": "^2.8.1",
-    "yaml": "^2.8.1"
-  },
-  "devDependencies": {
-    "@effect/language-service": "^0.87.1",
-    "@effect/tsgo": "^0.37.0",
     "@types/node": "^24.13.3",
     "@typescript/native": "npm:typescript@7.0.2",
+    "date-fns": "^4.1.0",
+    "effect": "4.0.0-rc.112",
     "oxlint": "1.80.0",
     "oxlint-tsgolint": "^7.0.2001",
+    "rrule": "^2.8.1",
     "tsx": "^4.19.4",
     "vite": "8.3.0",
-    "vitest": "^5.0.0"
+    "vitest": "^5.0.0",
+    "yaml": "^2.8.1"
   },
   "engines": {
     "node": ">=24"

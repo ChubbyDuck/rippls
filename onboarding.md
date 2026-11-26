@@ -103,7 +103,7 @@ After that, read whichever adapter you need. The tests sit next to the source an
 ## Working here
 
 - **Commands:** `pnpm start` runs the CLI from source, and `pnpm test`, `pnpm typecheck` and `pnpm lint` are what CI runs. `pnpm generate` creates fixture tickets in `.agents/tickets`; `pnpm clean-tickets` deletes every numbered ticket file there, hand-written ones included.
-- **Build:** `pnpm build` bundles to `dist/rippls.js` with Vite. `@effect/platform-node` is bundled in on purpose so fresh installs cannot drift from the pinned Effect RC.
+- **Build:** `pnpm build` bundles every dependency into `dist/rippls.js` with Vite, so the package has no runtime dependencies and an install resolves none: a fresh install cannot drift from the pinned Effect RC. Every dependency is a dev dependency. `pnpm install:global` builds, packs, and installs the tarball globally with npm, a frozen copy of the checkout.
 - **Effect 4 RC:** the APIs differ from v3 (`Context.Service`, `Effect.fn`, `Schema.decodeTo`). Read them from your local fork at `~/_Projects/fork/effect`, and Sandcastle from `~/_Projects/fork/sandcastle`.
 - **House rules ([AGENTS.md](AGENTS.md)):** one concern per turn, implement only what was asked, pipes until they get hard to read and `Effect.gen` after that.
 - **Runtime state:** `.sandcastle/worktrees/`, `.sandcastle/logs/<label>.log` (full Harness output) and `.agents/tickets/` are all gitignored.
