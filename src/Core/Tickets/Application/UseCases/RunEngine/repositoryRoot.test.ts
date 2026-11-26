@@ -59,6 +59,13 @@ test('a failed lookup does not bind a Repository Root', async () => {
   expect(error).toBeInstanceOf(RepositoryRootNotFound);
 });
 
+test('a lookup outside a work tree, where git prints nothing, does not bind a Repository Root', async () => {
+  const error = await Effect.runPromise(
+    RepositoryRoot.pipe(Effect.provide(RepositoryRootLive.pipe(Layer.provide(recordingGit([], '')))), Effect.flip)
+  );
+  expect(error).toBeInstanceOf(RepositoryRootNotFound);
+});
+
 test('binding the Repository Root does not change the start folder of the process', async () => {
   const startedIn = process.cwd();
   await Effect.runPromise(

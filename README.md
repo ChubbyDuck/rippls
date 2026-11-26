@@ -133,11 +133,18 @@ Run commands from the Git repository you want Rippls to modify. Rippls discovers
 
 ## Quick start with folder tickets
 
-Create a folder for tickets:
+Set the repository up:
 
 ```bash
-mkdir -p .agents/tickets
+npx rippls init               # the queue of the current folder
+npx rippls init apps/harness  # the queue of one app, relative to the Repository Root
 ```
+
+`rippls init` creates `.agents/tickets` in that folder and, when the **Repository Root**
+has no config file, writes `rippls.config.yaml` there with every default as a commented
+line. It overwrites nothing, so a second run changes nothing and says so. It fails
+outside a Git repository, warns when `claude` is not on your PATH, and prints the next
+steps. It does not touch `AGENTS.md` or `CLAUDE.md`.
 
 Rippls takes the nearest `.agents/tickets` at or above the folder where you start it, up
 to the **Repository Root**, so starting inside one app of a monorepo runs that app's
@@ -607,6 +614,9 @@ Configuration is optional. Rippls reads two config files, each named
 - the **user config**, in `$XDG_CONFIG_HOME/rippls/`, or `~/.config/rippls/` without
   it, for personal defaults that apply to every repository;
 - the **repository config**, at the **Repository Root**.
+
+A YAML file with no keys, such as the one `rippls init` writes, whose every line is a
+comment, sets nothing.
 
 The repository config wins. Plain objects merge key by key at every level; arrays and
 values replace, so a repository that sets `harnesses` replaces the user's list, and a

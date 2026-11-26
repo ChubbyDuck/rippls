@@ -10,7 +10,7 @@ import {
 import { RepositoryRoot } from '~/Core/Shared/Domain/RepositoryRoot';
 import { QueueNotFound } from '~/Core/Tickets/Domain/Exceptions/QueueNotFound';
 
-const QUEUE_FOLDER = '.agents/tickets';
+export const QUEUE_FOLDER = '.agents/tickets';
 
 const isDirectory = (fs: FileSystem.FileSystem, dir: string) =>
   fs.stat(dir).pipe(

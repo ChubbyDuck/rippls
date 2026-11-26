@@ -3,7 +3,7 @@ import { parse } from 'yaml';
 
 import { defaultEngineConfig } from '~/Core/Shared/Domain/EngineConfig';
 
-const CONFIG_FILES = [
+export const CONFIG_FILES = [
   'rippls.config.ts',
   'rippls.config.js',
   'rippls.config.json',
@@ -78,7 +78,9 @@ const parseFile = (file: string, name: (typeof CONFIG_FILES)[number], text: stri
         Effect.mapError((cause) => new ConfigFileError({ path: file, cause }))
       )
     : Effect.try({
-        try: () => parse(text) as unknown,
+        // A YAML file with no keys, such as one whose every line is a comment, is an
+        // empty config.
+        try: () => (parse(text) as unknown) ?? {},
         catch: (cause) => new ConfigFileError({ path: file, cause }),
       });
   return parsed.pipe(Effect.flatMap((raw) => asRecord(raw, file)));
@@ -101,20 +103,30 @@ const importFile = (file: string, path: Path.Path) =>
     )
   );
 
-// The config file in a folder, the first of `CONFIG_FILES` that exists, or nothing.
-const readConfigIn = Effect.fn('config.read')(function* (folder: string) {
+// The config file in a folder: the first of `CONFIG_FILES` that exists, or nothing.
+export const configFileIn = Effect.fn('config.fileIn')(function* (folder: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   for (const name of CONFIG_FILES) {
-    const file = path.join(folder, name);
-    if (!(yield* fs.exists(file))) {
-      continue;
+    if (yield* fs.exists(path.join(folder, name))) {
+      return name;
     }
-    return name.endsWith('.ts') || name.endsWith('.js')
-      ? yield* importFile(file, path)
-      : yield* parseFile(file, name, yield* fs.readFileString(file));
   }
   return undefined;
+});
+
+// The config in a folder, read from its config file, or nothing.
+const readConfigIn = Effect.fn('config.read')(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const name = yield* configFileIn(folder);
+  if (name === undefined) {
+    return undefined;
+  }
+  const file = path.join(folder, name);
+  return name.endsWith('.ts') || name.endsWith('.js')
+    ? yield* importFile(file, path)
+    : yield* parseFile(file, name, yield* fs.readFileString(file));
 });
 
 // The user's config folder: `$XDG_CONFIG_HOME/rippls`, or `~/.config/rippls`.

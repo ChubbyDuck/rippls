@@ -4,6 +4,7 @@ import { hostname } from 'node:os';
 import { Config, Console, Effect, Layer, Option, Schema } from 'effect';
 import { Argument, Command, Flag } from 'effect/unstable/cli';
 
+import { init, initReport } from '~/config/init';
 import { EngineFileConfigLive } from '~/config/layer';
 import { locateQueue, queueLine, runLogsDir } from '~/config/queue';
 import {
@@ -32,6 +33,7 @@ import { ConcurrencyNotInPlace } from '~/Core/Tickets/Domain/Exceptions/Concurre
 import { TicketId } from '~/Core/Tickets/Domain/Entities/Ticket/properties/TicketId';
 import { QueueNotFound } from '~/Core/Tickets/Domain/Exceptions/QueueNotFound';
 import { RepositoryRootDirty } from '~/Core/Tickets/Domain/Exceptions/RepositoryRootDirty';
+import { RepositoryRootNotFound } from '~/Core/Tickets/Domain/Exceptions/RepositoryRootNotFound';
 import { RunLogError } from '~/Core/Tickets/Domain/Exceptions/RunLogError';
 import { TicketNotEscalated } from '~/Core/Tickets/Domain/Exceptions/TicketNotEscalated';
 import { TicketNotOfSource } from '~/Core/Tickets/Domain/Exceptions/TicketNotOfSource';
@@ -175,7 +177,21 @@ const retry = Command.make(
     })
 ).pipe(Command.withDescription('Return an escalated ticket to unattended processing'));
 
-const command = engine.pipe(Command.withSubcommands([status, retry]));
+const initCommand = Command.make(
+  'init',
+  {
+    folder: Argument.string('path').pipe(
+      Argument.withDescription('The folder to set up, relative to the Repository Root; the current folder without one'),
+      Argument.optional
+    ),
+  },
+  ({ folder }) =>
+    init({ start: process.cwd(), folder: Option.getOrUndefined(folder), env: process.env }).pipe(
+      Effect.flatMap((outcome) => Effect.forEach(initReport(outcome), (line) => Console.log(line), { discard: true }))
+    )
+).pipe(Command.withDescription('Create the queue of a folder, and the repository config if it is missing'));
+
+const command = engine.pipe(Command.withSubcommands([status, retry, initCommand]));
 
 export const program = Command.run(command, { version: '0.0.2' }).pipe(
   Effect.provide(AppLive.pipe(Layer.provideMerge(NodeServices.layer)))
@@ -183,6 +199,7 @@ export const program = Command.run(command, { version: '0.0.2' }).pipe(
 
 // Errors whose message is written for the person who ran the command.
 const isExplained = (error: unknown): error is Error =>
+  error instanceof RepositoryRootNotFound ||
   error instanceof TicketNotEscalated ||
   error instanceof TicketNotOfSource ||
   error instanceof QueueNotFound ||
