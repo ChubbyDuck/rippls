@@ -1436,6 +1436,7 @@ pnpm test
 pnpm test:watch
 pnpm generate
 pnpm clean-tickets
+pnpm install:global  # build, pack, and install a frozen copy globally
 ```
 
 The canonical domain vocabulary and lifecycle details are in [CONTEXT.md](CONTEXT.md).

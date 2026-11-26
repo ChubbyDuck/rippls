@@ -4,10 +4,10 @@
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-pack=$(mktemp -d)
-trap 'rm -rf "$pack"' EXIT
+pack_dir=$(mktemp -d)
+trap 'rm -rf "$pack_dir"' EXIT
 
 cd "$root"
 # Packing runs the prepack script, which builds the bundle.
-pnpm pack --pack-destination "$pack"
-npm install --global --no-audit --no-fund "$pack"/rippls-*.tgz
+pnpm pack --pack-destination "$pack_dir"
+npm install --global --no-audit --no-fund "$pack_dir"/rippls-*.tgz

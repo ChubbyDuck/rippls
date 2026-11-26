@@ -5,6 +5,7 @@ import type { Frequency, Options } from 'rrule';
 import type { RecurrenceRule } from '~/Core/Shared/Domain/EngineConfig';
 
 // Node and the bundle both load the CommonJS build of rrule, whose names sit on `default`.
+// vite.config.ts points the bundle at that build.
 const { RRule } = (rrule as unknown as { readonly default: typeof rrule }).default;
 
 const toFrequency = (freq: RecurrenceRule['freq']): Frequency => (typeof freq === 'string' ? RRule[freq] : freq);

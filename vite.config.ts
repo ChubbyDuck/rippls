@@ -8,6 +8,7 @@ export default defineConfig({
     alias: [
       { find: '~', replacement: src },
       // The CommonJS build, which Node loads too: its ES build does not run in Node.
+      // src/Infrastructure/Shared/HarnessSelector/recurrence.ts reads it through `default`.
       { find: /^rrule$/, replacement: 'rrule/dist/es5/rrule.js' },
     ],
   },

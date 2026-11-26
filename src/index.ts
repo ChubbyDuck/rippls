@@ -200,10 +200,32 @@ const version = '0.0.2';
 // --help` still lists it, and a form with flags before `init` runs it with them.
 const setUp = Command.make('rippls').pipe(Command.withSubcommands([initCommand]));
 
+// `--help` and `--version` print and stop before the CLI parses the flags or runs a
+// handler, so they need none of the services of a run: they work outside a Git
+// repository too. The CLI handles them ahead of `--wizard`, the one other built-in
+// flag that runs a handler. Tokens after `--` are operands, not flags.
+const PRINT_FLAGS = new Set(['--help', '-h', '--version', '-v']);
+
+export const printsOnly = (args: ReadonlyArray<string>) => {
+  const end = args.indexOf('--');
+  return args.slice(0, end === -1 ? undefined : end).some((arg) => PRINT_FLAGS.has(arg));
+};
+
+const runCommand = Command.run(command, { version });
+
+// oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- help and version read no service of a run
+const printCommand = runCommand as Effect.Effect<
+  void,
+  Effect.Error<typeof runCommand>,
+  Layer.Success<typeof NodeServices.layer>
+>;
+
 export const program =
   process.argv[2] === 'init'
     ? Command.run(setUp, { version }).pipe(Effect.provide(NodeServices.layer))
-    : Command.run(command, { version }).pipe(Effect.provide(AppLive.pipe(Layer.provideMerge(NodeServices.layer))));
+    : printsOnly(process.argv.slice(2))
+      ? printCommand.pipe(Effect.provide(NodeServices.layer))
+      : runCommand.pipe(Effect.provide(AppLive.pipe(Layer.provideMerge(NodeServices.layer))));
 
 // Errors whose message is written for the person who ran the command.
 const isExplained = (error: unknown): error is Error =>
