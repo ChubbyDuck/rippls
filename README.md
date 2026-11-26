@@ -160,13 +160,13 @@ Run commands from the Git repository you want Rippls to modify. Rippls discovers
 Set the repository up:
 
 ```bash
-npx rippls init               # the queue of the current folder
-npx rippls init apps/harness  # the queue of one app, relative to the Repository Root
+rippls init               # the queue of the current folder
+rippls init apps/harness  # the queue of one app, relative to the Repository Root
 ```
 
 `rippls init` creates `.agents/tickets` in that folder and, when the **Repository Root**
-has no config file, writes `rippls.config.yaml` there with every default as a commented
-line. It overwrites nothing, so a second run changes nothing and says so. It fails
+has no config file, writes `rippls.config.yaml` there with every default that has a
+value as a commented line. It overwrites nothing, so a second run changes nothing and says so. It fails
 outside a Git repository, warns when `claude` is not on your PATH, and prints the next
 steps. It does not touch `AGENTS.md` or `CLAUDE.md`.
 
@@ -671,14 +671,16 @@ that has a value as a commented line of `rippls.config.yaml`.
 | Default kind | `implementation` | `defaultKind` |
 | HITL of a ticket that states none | `yes` | `source.defaultHitl`, unclassified folder Source only |
 | Strategies | the Default Strategy for every Kind | `strategies` (see [Strategies](#strategies)) |
-| Verify | each session runs the completion gate | `--skip-verify` |
-| Check command | none: the session runs the completion gate itself | `check` (see [Check command](#check-command)) |
+| Verify in each session | the session runs the completion gate | `--skip-verify` |
+| Check command | none: the session runs the completion gate itself, unless `--skip-verify` | `check` (see [Check command](#check-command)) |
 | Commit prompt | sent when work is left uncommitted | `commit` (see [Commit prompt](#commit-prompt)) |
 | Tracing | none | `otlpTraceUrl` |
 
-ADR-0005 records why the work happens in place, ADR-0006 why the Classifier judges
-which tickets can run, and ADR-0007 why Claude runs on the Agent SDK (see
-[docs/adr](docs/adr)).
+[ADR 0005](docs/adr/0005-in-place-workspace-by-default.md) records why the work happens
+in place, [ADR 0006](docs/adr/0006-classifier-judges-eligibility.md) why the Classifier
+judges which tickets can run, and
+[ADR 0007](docs/adr/0007-claude-harness-on-the-agent-sdk.md) why Claude runs on the
+Agent SDK.
 
 To override those defaults, export `engineFileConfig` or a default object:
 
@@ -712,7 +714,7 @@ workspace: 'in-place', // the default; or 'worktree'
   `.sandcastle/worktrees/`, with its dependencies installed, and success merges it (see
   [Projects and worktrees](#projects-and-worktrees)). Use it for a Concurrency above one.
 
-ADR-0005 records why in place is the default.
+[ADR 0005](docs/adr/0005-in-place-workspace-by-default.md) records why in place is the default.
 
 ### Ticket fallbacks
 
@@ -830,7 +832,7 @@ tree. A prompt that does not start with a slash command is sent as it is.
 With a Concurrency of one, the session streams live in the terminal: its text, each tool
 call with a short result, and a summary line when it ends. Above one, the sessions are
 not printed. Either way, the full session goes to its log file (see
-[Runtime defaults and tracing](#runtime-defaults-and-tracing)).
+[Timing, tracing, and logs](#timing-tracing-and-logs)).
 
 ### Scheduled Harness rotation
 
@@ -1042,7 +1044,7 @@ ticket's Workspace, and the ticket text is in the prompt. No Strategy has to sen
 commit command: after the check command, the Engine sends the
 [commit prompt](#commit-prompt) once when the work is not committed yet.
 
-### Runtime defaults and tracing
+### Timing, tracing, and logs
 
 These settings can be changed in the file; `--idle-timeout` and `--poll-interval`
 override the first two:
