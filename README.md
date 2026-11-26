@@ -12,8 +12,9 @@ you want it to process. No clone of this project is required.
 
 ## Start here
 
-- New user: [Before you start](#before-you-start) and
-[Quick start with folder tickets](#quick-start-with-folder-tickets)
+- New user: [Before you start](#before-you-start), [Install](#install),
+[Quick start with folder tickets](#quick-start-with-folder-tickets), and
+[Defaults](#defaults)
 - Running tickets: [Which tickets are eligible?](#which-tickets-are-eligible) and
 [Running the Engine](#running-the-engine)
 - Connecting a Source: [Folder Source](#folder-source) or
@@ -37,6 +38,12 @@ you want it to process. No clone of this project is required.
 | **Strategy** | A reusable procedure for performing a Ticket's work through a Harness: a named list of configured steps. |
 | **Harness** | A coding integration such as Claude Code, Codex, Cursor, or OpenCode. |
 | **Agent** | A running instance of a Harness's model on a Runner; each invocation creates a new Agent. |
+| **Workspace** | Where all Agents for one Ticket perform its work: in place, in the Repository Root itself, or in a Ticket Worktree. In place allows a Concurrency of one. |
+| **Drain** | An Engine run that ends as soon as the Engine is Idle. The default. |
+| **Watch** | An Engine run that stays when Idle, polling its Source, and takes a Ticket as soon as one is Eligible. |
+| **Classifier** | A small Model that reads the open Tickets of a classified Source and gives each a Classification: ready, HITL, or blocked. |
+| **Default Strategy** | The Strategy for every Ticket Kind that has none of its own: one verdict step that implements the Ticket, reviews and fixes its own commits, and ticks its acceptance criteria. |
+| **Run Log** | The file one Engine run leaves for you: the Questions and Follow-ups its Agents wrote, under the Ticket that left each. |
 
 Tickets have the same domain shape before entering the Ticket Stream. The Engine and
 Runners apply the same processing rules regardless of whether a Ticket came from a
@@ -114,6 +121,8 @@ Only the Harness CLIs named in your configuration need to be installed. With no
 config file, Rippls uses Claude alone, on the Agent SDK (see
 [Claude on the Agent SDK](#claude-on-the-agent-sdk)), so `claude` must be on your PATH.
 
+## Install
+
 Install the CLI:
 
 ```bash
@@ -127,6 +136,21 @@ npx rippls --limit 1
 ```
 
 pnpm and yarn work the same way (`pnpm add -g rippls`, `pnpm dlx rippls`).
+
+To install from a clone of this repository instead, run:
+
+```bash
+pnpm install:global
+```
+
+It builds the package, packs it, and installs the tarball globally with npm: a frozen
+copy of the checkout, so editing the source never breaks a run in progress. Run it again
+to install your latest changes.
+
+The package bundles every dependency into one file, so an install resolves no runtime
+dependency, and Node.js 24 stays the only requirement. Claude on the Agent SDK starts
+the `claude` executable you installed, so the package carries no platform-specific
+binary.
 
 Run commands from the Git repository you want Rippls to modify. Rippls discovers the
 **Repository Root** with `git rev-parse --show-toplevel`.
@@ -159,7 +183,6 @@ Add `.agents/tickets/1-first-ticket.md`:
 ---
 id: 1
 title: Add a health endpoint
-project: health-endpoint
 status: ready-for-agent
 kind: implementation
 blockedBy: []
@@ -173,16 +196,18 @@ an automated test.
 Process exactly one ticket:
 
 ```bash
-npx rippls --limit 1
+rippls --limit 1
 ```
 
-Because this example has a project, its ticket branch is merged into the persistent
-`health-endpoint` project branch. Review that branch and merge it into your main branch
-when ready. If Git tracks `.agents/tickets/`, the move of the ticket into
-`.agents/tickets/done/` is a commit on that branch, and reaches your main branch with
-the merge; until then the Ledger keeps the ticket done. If Git ignores the folder, the
-ticket moves into `done/` as soon as the ticket branch is merged (see
-[Completion and `done/`](#completion-and-done)).
+Or drain the queue: `rippls` takes every Eligible ticket, one at a time, and ends once
+none is left.
+
+The work happens in place: the Agent works in your Repository Root and commits on your
+current branch, so start from a clean tree. Review the commits as you would your own.
+When the session passes, Rippls moves the ticket into `.agents/tickets/done/`: with a
+commit on the current branch when Git tracks the file, and on the filesystem only when
+Git ignores the folder (see [Completion and `done/`](#completion-and-done)). Whatever
+the Agents left for you is in the [Run Log](#the-run-log).
 
 ## Which tickets are eligible?
 
@@ -249,6 +274,10 @@ committed (see [Commit prompt](#commit-prompt)). `prototype` and `grilling` impl
 ```text
 rippls [flags]
 ```
+
+`rippls` with no flags is a Drain of the nearest queue, in place, with Claude on the
+Agent SDK: it takes every Eligible ticket, one at a time, and ends once the Engine is
+Idle (see [Defaults](#defaults)).
 
 To see where each ticket stands instead, run `rippls status` (see
 [Ticket status](#ticket-status)).
@@ -623,11 +652,33 @@ values replace, so a repository that sets `harnesses` replaces the user's list, 
 Strategy given for a Kind replaces that Kind's Strategy whole. Neither file is required.
 A relative `ticketsDir` in either file is resolved against the **Repository Root**.
 
-With neither file, Rippls uses Claude on the Agent SDK, and a folder Source at the
-nearest `.agents/tickets` (see [Quick start](#quick-start-with-folder-tickets)).
+### Defaults
 
-With neither file, the work happens in place, one ticket at a time (see
-[Workspace](#workspace)).
+With neither file, Rippls runs as the table shows. `rippls init` writes each default
+that has a value as a commented line of `rippls.config.yaml`.
+
+| Setting | Default | Change it with |
+| --- | --- | --- |
+| Workspace | in place, in the Repository Root on its current branch | `workspace` (see [Workspace](#workspace)) |
+| Run mode | Drain: the run ends once the Engine is Idle | `--watch` |
+| Concurrency | `1` | `--concurrency` (above one needs `workspace: worktree`) |
+| Limit | none | `--limit` |
+| Idle timeout | none: a Watch runs until it is stopped | `idleTimeout`, `--idle-timeout` |
+| Poll interval | `10 seconds` | `pollInterval`, `--poll-interval` |
+| Source | folder, at the nearest `.agents/tickets` | `source`, `--source` |
+| Harnesses | Claude alone, on the Agent SDK | `harnesses` (see [Claude on the Agent SDK](#claude-on-the-agent-sdk)) |
+| Classifier | on for the folder Source, off for Linear; `haiku` at `low` effort | `source.classify`, `classifier` (see [Classifier](#classifier)) |
+| Default kind | `implementation` | `defaultKind` |
+| HITL of a ticket that states none | `yes` | `source.defaultHitl`, unclassified folder Source only |
+| Strategies | the Default Strategy for every Kind | `strategies` (see [Strategies](#strategies)) |
+| Verify | each session runs the completion gate | `--skip-verify` |
+| Check command | none: the session runs the completion gate itself | `check` (see [Check command](#check-command)) |
+| Commit prompt | sent when work is left uncommitted | `commit` (see [Commit prompt](#commit-prompt)) |
+| Tracing | none | `otlpTraceUrl` |
+
+ADR-0005 records why the work happens in place, ADR-0006 why the Classifier judges
+which tickets can run, and ADR-0007 why Claude runs on the Agent SDK (see
+[docs/adr](docs/adr)).
 
 To override those defaults, export `engineFileConfig` or a default object:
 
@@ -844,7 +895,7 @@ check: {
 - **Time limit.** A command that runs longer than `timeLimit` is ended, with every
   process it started, and counts as a failed check.
 - **Fix attempts.** On a non-zero exit code or the time limit, the Engine sends the fix
-  prompt to the Harness, in the same Ticket Worktree, with the command, how it ended,
+  prompt to the Harness, in the same Workspace, with the command, how it ended,
   and the last 200 lines of its output. Then it runs the command again. After
   `fixAttempts` fixes, a check that still fails escalates the ticket (see
   [Escalation](#escalation)) and nothing is merged. With `fixAttempts: 0` the first
@@ -858,12 +909,12 @@ runs after them.
 ### Commit prompt
 
 Rippls makes sure the work of a ticket is committed, whichever skill did it. After the
-check command and its fix attempts, the Engine asks whether the Ticket Worktree is
+check command and its fix attempts, the Engine asks whether the Workspace is
 clean: no uncommitted change, and no untracked file that Git does not ignore.
 
 - **Clean.** A skill that already committed needs nothing more, and nothing runs.
-- **Dirty.** The Engine sends the commit prompt to the Harness, in the same Ticket
-  Worktree, then asks again.
+- **Dirty.** The Engine sends the commit prompt to the Harness, in the same
+  Workspace, then asks again.
 - **Still dirty.** The ticket escalates with the reason `commit failure` (see
   [Escalation](#escalation)) and nothing is merged. No fix attempt follows, so a
   failing pre-commit hook is never hidden.
@@ -993,7 +1044,8 @@ commit command: after the check command, the Engine sends the
 
 ### Runtime defaults and tracing
 
-Defaults can be changed in the file and overridden by CLI flags:
+These settings can be changed in the file; `--idle-timeout` and `--poll-interval`
+override the first two:
 
 ```ts
 idleTimeout: '1 hour', // a Watch only; no default
