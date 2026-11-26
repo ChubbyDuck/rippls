@@ -58,7 +58,7 @@ The Ledger in `<git-common-dir>/rippls/ledger/` holds every Claim, the Escalatio
 
 ## Layout: hexagonal, eleven ports
 
-The code lives in three places: `src/Core` (domain, use cases and port interfaces, with no infrastructure imports), `src/Infrastructure` (adapters) and `src/config` (config file loading: the user config merged under the repository config, and the nearest-queue lookup of the folder Source).
+The code lives in three places: `src/Core` (domain, use cases and port interfaces, with no infrastructure imports), `src/Infrastructure` (adapters) and `src/config` (config file loading: the user config merged under the repository config, and the nearest-queue lookup of the folder Source; and `rippls init`, which creates a Queue and scaffolds the Repository config with every default as a commented line).
 
 | Port (in `Core/**/Ports`) | Adapter(s) | Wraps |
 | --- | --- | --- |

@@ -3,7 +3,7 @@ import { parse } from 'yaml';
 
 import { defaultEngineConfig } from '~/Core/Shared/Domain/EngineConfig';
 
-export const CONFIG_FILES = [
+const CONFIG_FILES = [
   'rippls.config.ts',
   'rippls.config.js',
   'rippls.config.json',

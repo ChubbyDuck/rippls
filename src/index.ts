@@ -189,13 +189,21 @@ const initCommand = Command.make(
     init({ start: process.cwd(), folder: Option.getOrUndefined(folder), env: process.env }).pipe(
       Effect.flatMap((outcome) => Effect.forEach(initReport(outcome), (line) => Console.log(line), { discard: true }))
     )
-).pipe(Command.withDescription('Create the queue of a folder, and the repository config if it is missing'));
+).pipe(Command.withDescription('Create the Queue of a folder, and the Repository config if it is missing'));
 
 const command = engine.pipe(Command.withSubcommands([status, retry, initCommand]));
 
-export const program = Command.run(command, { version: '0.0.2' }).pipe(
-  Effect.provide(AppLive.pipe(Layer.provideMerge(NodeServices.layer)))
-);
+const version = '0.0.2';
+
+// `rippls init` reads no config, so it runs apart from the services of a run, which
+// load the config files: a config that cannot be read does not stop it. `rippls
+// --help` still lists it, and a form with flags before `init` runs it with them.
+const setUp = Command.make('rippls').pipe(Command.withSubcommands([initCommand]));
+
+export const program =
+  process.argv[2] === 'init'
+    ? Command.run(setUp, { version }).pipe(Effect.provide(NodeServices.layer))
+    : Command.run(command, { version }).pipe(Effect.provide(AppLive.pipe(Layer.provideMerge(NodeServices.layer))));
 
 // Errors whose message is written for the person who ran the command.
 const isExplained = (error: unknown): error is Error =>

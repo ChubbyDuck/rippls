@@ -9,6 +9,7 @@ import {
   defaultPollInterval,
   defaultStrategies,
   defaultWorkspace,
+  isClassified,
   viaOf,
 } from '~/Core/Shared/Domain/EngineConfig';
 import { fallbackHitl } from '~/Core/Tickets/Domain/Entities/Ticket/properties/Hitl';
@@ -31,7 +32,7 @@ export const defaultFileConfig = {
   schedule: defaultEngineConfig.schedule,
   pollInterval: durationText(defaultPollInterval),
   defaultKind: defaultTicketKind,
-  source: { _tag: 'folder', defaultHitl: fallbackHitl, classify: true },
+  source: { _tag: 'folder', defaultHitl: fallbackHitl, classify: isClassified({ _tag: 'folder' }) },
   classifier: defaultClassifierConfig,
   check: {
     timeLimit: durationText(defaultCheckConfig.timeLimit),
@@ -43,7 +44,7 @@ export const defaultFileConfig = {
 };
 
 const header = [
-  '# The Rippls config of this repository. It overrides the user config key by key.',
+  '# The Repository config of Rippls. It overrides the User config key by key.',
   '# Every line below is a default, commented out. To change one, uncomment it with',
   '# the keys it sits under.',
 ];

@@ -69,8 +69,9 @@ test('with no path, it creates the queue in the current folder and the config at
   const outcome = await run(init({ start: `${root}/apps/web`, env: noClaude }));
 
   expect(outcome).toEqual({
+    folder: `${root}/apps/web`,
     queue: `${root}/apps/web/.agents/tickets`,
-    config: `${root}/rippls.config.yaml`,
+    configFile: `${root}/rippls.config.yaml`,
     createdQueue: true,
     createdConfig: true,
     claudeOnPath: false,
@@ -85,6 +86,7 @@ test('with a path, it creates that folder’s queue, relative to the Repository 
 
   const outcome = await run(init({ start: `${root}/docs/guides`, folder: 'apps/harness', env: noClaude }));
 
+  expect(outcome.folder).toBe(`${root}/apps/harness`);
   expect(outcome.queue).toBe(`${root}/apps/harness/.agents/tickets`);
   expect(outcome.createdQueue).toBe(true);
   expect(await run(exists(`${root}/apps/harness/.agents/tickets`))).toBe(true);
@@ -108,7 +110,7 @@ test('an existing config and queue are left as they are, and the run reports tha
 
   const outcome = await run(init({ start: root, env: noClaude }));
 
-  expect(outcome).toMatchObject({ config: `${root}/rippls.config.ts`, createdQueue: false, createdConfig: false });
+  expect(outcome).toMatchObject({ configFile: `${root}/rippls.config.ts`, createdQueue: false, createdConfig: false });
   expect(await run(read(`${root}/rippls.config.ts`))).toBe(config);
   expect(await run(read(`${root}/.agents/tickets/01-first.md`))).toBe(ticket);
   expect(await run(exists(`${root}/rippls.config.yaml`))).toBe(false);
@@ -189,8 +191,9 @@ test('it finds `claude` on PATH, and warns when it is not there', async () => {
 });
 
 const outcome: InitOutcome = {
-  queue: '/repo/.agents/tickets',
-  config: '/repo/rippls.config.yaml',
+  folder: '/repo/apps/web',
+  queue: '/repo/apps/web/.agents/tickets',
+  configFile: '/repo/rippls.config.yaml',
   createdQueue: true,
   createdConfig: true,
   claudeOnPath: true,
@@ -202,8 +205,8 @@ test('the report warns when `claude` is not on PATH, and prints the next steps',
   expect(warning(initReport(outcome))).toEqual([]);
   expect(warning(initReport({ ...outcome, claudeOnPath: false })).join('\n')).toContain('`claude`');
   const report = initReport(outcome).join('\n');
-  expect(report).toContain('Created the queue /repo/.agents/tickets');
-  expect(report).toContain('Created the config /repo/rippls.config.yaml');
+  expect(report).toContain('Created the Queue /repo/apps/web/.agents/tickets');
+  expect(report).toContain('Created the Repository config /repo/rippls.config.yaml');
   expect(report).toContain('NN-slug.md');
-  expect(report).toContain('Run `rippls`');
+  expect(report).toContain('Run `rippls` from /repo/apps/web');
 });
