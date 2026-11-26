@@ -41,6 +41,10 @@ const isClaudeCodeVariable = (key: string) => key === 'CLAUDECODE' || key.starts
 export const agentEnvironmentOf = (env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !isClaudeCodeVariable(key)));
 
+/** Why no `claude` executable can start: none is configured, and none is on PATH. */
+export const noClaudeExecutable =
+  'No `claude` executable is on PATH: install Claude Code, or set `executable` on the Claude Harness entry';
+
 const isExecutableFile = (fs: FileSystem.FileSystem, file: string) =>
   fs.stat(file).pipe(
     Effect.map((info) => info.type === 'File' && (info.mode & 0o111) !== 0),
@@ -148,9 +152,7 @@ export const agentSdkHarness = (
     Effect.gen(function* () {
       const executable = yield* claudeExecutableOf(settings.executable, process.env, fs, path);
       if (Option.isNone(executable)) {
-        yield* Console.error(
-          'No `claude` executable is on PATH: install Claude Code, or set `executable` on the Claude Harness entry'
-        );
+        yield* Console.error(noClaudeExecutable);
         return yield* new HarnessRuntimeError({});
       }
       yield* ignoreHarnessLogs(fs, path, repositoryRoot);

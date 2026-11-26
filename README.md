@@ -228,9 +228,9 @@ ticket states:
 3. A kind that implies a HITL.
 
 Otherwise the HITL is `yes`, so a draft is never taken by accident. A kind that comes
-from the default implies nothing: a bare note is HITL `yes`. For a folder where every
-file is ready, set `defaultHitl: 'no'` on the folder Source (see
-[Folder Source](#folder-source)).
+from the default implies nothing: a bare note is HITL `yes`. For an unclassified folder
+Source where every file is ready, set `defaultHitl: 'no'` on it (see
+[Folder Source](#folder-source)); a classified one leaves the judgement to the Classifier.
 
 Every kind runs the Default Strategy unless config gives the kind a Strategy of its own
 (see [Strategies](#strategies)). The Engine makes sure the work of every kind is
@@ -672,8 +672,8 @@ ready, HITL, or blocked, with a one-line reason
 ([ADR 0006](docs/adr/0006-classifier-judges-eligibility.md)). HITL covers a ticket
 marked HITL, a conversation, grilling, interview, or prototype for a person, a decision
 for you, manual work only a person can do, and a status that waits for a person; a
-ticket marked AFK or ready for an agent is HITL only when its text clearly needs a
-person. Blocked means that a blocker it names, by number, title, slug, or link, matches
+ticket with an `AFK` or `ready-for-agent` marker is HITL only when its text clearly
+needs a person. Blocked means that a blocker it names, by number, title, slug, or link, matches
 no done ticket, preferring one in the same folder. A ticket that is both is HITL.
 
 It runs a small, cheap Model on the Agent SDK, whatever Harness does the work: no
@@ -1096,6 +1096,11 @@ the file. Everything else is a hint with a fallback:
 | Blockers | The `blockedBy` field, with numeric folder ticket IDs, then a "Blocked by" line of the body (see [Blockers in a "Blocked by" line](#blockers-in-a-blocked-by-line)) | None |
 | Project | The `project` field, then the first folder below `ticketsDir` (see [Feature folders](#feature-folders)) | None |
 
+The folder Source is classified by default: the Classifier judges HITL and blockers from
+the whole file, and the HITL and Blockers hints decide whether a ticket runs only with
+`classify: false` (see [Classifier](#classifier)). The examples below say what each
+reading gives.
+
 Front matter is optional, and so is a heading. The body is passed to the Strategy
 unchanged: the text after the front matter, or the whole file when it has none. A key
 with no value states nothing. A `blocks` list, a `claimedBy` field with or without a
@@ -1118,9 +1123,11 @@ A ticket in the template of a standard ticket-writing skill, with no front matte
 - [ ] The guide shows the endpoint.
 ```
 
-Its kind is the default, its marker makes it Unattended, and ticket 1 blocks it.
+Its kind is the default, its marker makes it Unattended, and ticket 1 blocks it; the
+Classifier, too, holds it as blocked until ticket 1 is done.
 
-A bare note is a ticket too. Its Title is the filename, and it is HITL `yes` until it
+A bare note is a ticket too. Its Title is the filename. The Classifier judges it ready
+when nothing in it needs a person; with `classify: false` it is HITL `yes` until it
 says it is ready, or `defaultHitl` is `no`:
 
 ```md

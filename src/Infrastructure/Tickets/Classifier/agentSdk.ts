@@ -12,7 +12,12 @@ import { RepositoryRoot } from '~/Core/Shared/Domain/RepositoryRoot';
 import { Classification } from '~/Core/Tickets/Domain/Entities/Classification/entity';
 import { ClassifierError } from '~/Core/Tickets/Domain/Exceptions/ClassifierError';
 import { Classifier, type ClassifierAnswer, type ClassifierTicket } from '~/Core/Tickets/Ports/Classifier';
-import { agentEnvironmentOf, claudeExecutableOf } from '~/Infrastructure/Shared/HarnessSelector/agentSdk';
+import {
+  agentEnvironmentOf,
+  type AgentSdkRun,
+  claudeExecutableOf,
+  noClaudeExecutable,
+} from '~/Infrastructure/Shared/HarnessSelector/agentSdk';
 
 /** The structured answer of the Classifier: one Classification per open ticket sent. */
 export const classificationSchema = {
@@ -36,7 +41,7 @@ export const classificationSchema = {
   additionalProperties: false,
 } as const;
 
-/** The instructions of the Classifier, carried over from the selector of the ticket loop. */
+/** The instructions of the Classifier, carried over from the ticket loop. */
 export const classifierSystemPrompt = `You sort the tickets of a queue for an unattended coding run. The run takes one ticket at a time, in a session that no person watches: no one answers a question, makes a decision, or does manual work during it. Before each ticket, you say which of the open tickets given to you the run can take now.
 
 Give every ticket given to you exactly one classification:
@@ -46,8 +51,8 @@ Give every ticket given to you exactly one classification:
 
 When a ticket is both hitl and blocked, give "hitl". Judge from the text alone: do not plan or do the work. Keep each reason to one short line that names the evidence (the marker, or the blocker that is not done).`;
 
-/** What decides the Classifier's judgement: its model, its effort, its prompt, and its schema. */
-export interface ClassifierJudge {
+/** What the fingerprint hashes, since it decides the Classifier's judgement: its model, its effort, its prompt, and its schema. */
+export interface ClassifierFingerprintBasis {
   readonly model: string;
   readonly effort: AgentEffort;
   readonly systemPrompt: string;
@@ -58,7 +63,7 @@ export interface ClassifierJudge {
  * The fingerprint of a Classifier: the hash of its model, its effort, its prompt,
  * and its schema, so a Classification it gave holds only while none of them changes.
  */
-export const classifierFingerprintOf = ({ model, effort, systemPrompt, schema }: ClassifierJudge): string =>
+export const classifierFingerprintOf = ({ model, effort, systemPrompt, schema }: ClassifierFingerprintBasis): string =>
   createHash('sha256')
     .update([model, effort, systemPrompt, JSON.stringify(schema)].join('\n'))
     .digest('hex');
@@ -75,7 +80,7 @@ Done tickets:
 ${doneList}
 
 Give one classification for each of the ${open.length} tickets above.`;
-}
+};
 
 const ClassifierOutput = Schema.Struct({
   tickets: Schema.Array(
@@ -120,11 +125,7 @@ export const readClassifierAnswer = (
   );
 
 /** What one classification gives the options of the Agent SDK. */
-export interface ClassifierRun extends ClassifierConfig {
-  readonly executable: string;
-  readonly cwd: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
-}
+export type ClassifierRun = Pick<AgentSdkRun, 'executable' | 'cwd' | 'env'> & ClassifierConfig;
 
 /**
  * The options of a classification session: the configured model and effort, the
@@ -188,9 +189,7 @@ export const ClassifierAgentSdkLive = Layer.effect(
         Effect.gen(function* () {
           const executable = yield* claudeExecutableOf(configuredExecutable, process.env, fs, path);
           if (Option.isNone(executable)) {
-            return yield* new ClassifierError({
-              reason: 'no `claude` executable is on PATH: install Claude Code, or set `executable` on the Claude Harness entry',
-            });
+            return yield* new ClassifierError({ reason: noClaudeExecutable });
           }
           // The stream iterates the Query itself, so that ending it, an interrupt
           // included, closes the Query and stops its session.
